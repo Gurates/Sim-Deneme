@@ -123,7 +123,7 @@ public class ToolbarPanel {
         ImGui.sameLine();
         ImGui.pushStyleColor(ImGuiCol.Button, 0.15f, 0.55f, 0.45f, 1.0f);
         ImGui.pushStyleColor(ImGuiCol.ButtonHovered, 0.20f, 0.68f, 0.55f, 1.0f);
-        if (ImGui.button("Import Project", 120.0f, 24.0f)) {
+        if (ImGui.button("Import Robot", 120.0f, 24.0f)) {
             try (MemoryStack stack = stackPush()) {
                 PointerBuffer filters = stack.mallocPointer(2);
                 filters.put(stack.UTF8("*.urdf"));

@@ -2,6 +2,7 @@ package rsim2.collision;
 
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import rsim2.graphics.Mesh;
 import rsim2.scene.Joint;
 import rsim2.scene.JointType;
 import rsim2.scene.SceneNode;
@@ -97,9 +98,36 @@ public final class EnvironmentMotionGuard {
             // One body per mesh: combining separate finger meshes into one box would fill the open gripper gap.
             AABB local = new AABB(mesh.getMinBound(), mesh.getMaxBound());
             if (local.isValid()) result.add(new Body(node, environment, movable, local,
-                    new ConvexMeshShape(mesh.getVertices()), new Matrix4f(), zone));
+                    meshShape(mesh), new Matrix4f(), zone));
         }
         for (SceneNode child : node.getChildren()) collect(child, environment, movable, roots, result, zones);
+    }
+
+    /**
+     * Convex shape of a mesh, built once per mesh. Rebuilding it here copied every vertex of every robot mesh on
+     * every frame (hundreds of thousands for detailed STL parts), which dominated the frame time.
+     */
+    private static final Map<Mesh, ConvexMeshShape> MESH_SHAPES = Collections.synchronizedMap(new WeakHashMap<>());
+
+    private static ConvexMeshShape meshShape(Mesh mesh) {
+        return MESH_SHAPES.computeIfAbsent(mesh, m -> new ConvexMeshShape(uniqueVertices(m.getVertices())));
+    }
+
+    /** Drops repeated corners (STL facets each carry their own copies). The convex hull, and so GJK, is unchanged. */
+    private static float[] uniqueVertices(float[] vertices) {
+        if (vertices == null) return null;
+        record Key(int x, int y, int z) {}
+        Set<Key> seen = new HashSet<>();
+        float[] out = new float[vertices.length - vertices.length % 3];
+        int n = 0;
+        for (int i = 0; i + 2 < vertices.length; i += 3) {
+            if (!seen.add(new Key(Float.floatToIntBits(vertices[i]), Float.floatToIntBits(vertices[i + 1]),
+                    Float.floatToIntBits(vertices[i + 2])))) continue;
+            out[n++] = vertices[i];
+            out[n++] = vertices[i + 1];
+            out[n++] = vertices[i + 2];
+        }
+        return Arrays.copyOf(out, n);
     }
 
     private static void collectShape(SceneNode node, SceneNode environment, boolean movable, CollisionShape shape,

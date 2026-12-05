@@ -27,7 +27,6 @@ public final class MotionCollisionState {
         }
     }
 
-    /** Restores rejected poses and stops their motors. The caller pauses trajectory playback. */
     public String validateAndCommit(SceneNode root, List<Joint> joints) {
         beginStep(root, joints);
         float[] current = angles(sceneJoints);

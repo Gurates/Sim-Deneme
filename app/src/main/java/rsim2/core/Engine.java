@@ -512,8 +512,6 @@ public class Engine {
             boolean fromStart = motionPlayer.startsNewPlayback();
             motionPlayer.playInteraction(rootNode, aiPanel.getObjectInteractions());
             if (fromStart) {
-                // Replay the recorded scene: objects are back in place, now put the robot at the first frame
-                // instead of sweeping it there (with whatever it held) under collision checks.
                 motionPlayer.rewindToStart(joints);
                 motionCollisionState = new MotionCollisionState();
                 motionCollisionState.beginStep(rootNode, joints);

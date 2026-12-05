@@ -785,12 +785,16 @@ public class ObjectInteractionController {
 
     private static final float RELEASE_OPENING = (float) Math.toRadians(3);
     private record Grip(SceneNode object, Joint jaw, float angle, float closingSign) {}
+    /** A jaw resting on an object's surface. It cannot close through it; it grips only once the object is squeezed. */
+    private record Stop(SceneNode object, float angle, float closingSign) {}
     private final Map<Joint, Float> lastJawAngles = new IdentityHashMap<>();
     private final Map<SceneNode, Grip> grips = new IdentityHashMap<>();
+    private final Map<Joint, Stop> stops = new IdentityHashMap<>();
 
     public List<String> updateGripping(SceneNode root, List<Joint> joints) {
         List<String> events = new ArrayList<>();
         grips.keySet().removeIf(object -> !originalParents.containsKey(object) || !isAncestor(root, object));
+        stops.values().removeIf(stop -> !isAncestor(root, stop.object));
         for (rsim2.collision.GraspZone zone : rsim2.collision.GraspZone.find(root, joints)) {
             for (Joint jaw : zone.getJaws()) {
                 float angle = jaw.getCurrentAngleRadians();
@@ -808,14 +812,41 @@ public class ObjectInteractionController {
                     }
                     continue;
                 }
-                if (last == null || Math.abs(angle - last) < 1e-6f || holdsAny(zone)) continue;
+                Stop stop = stops.get(jaw);
+                if (stop != null) {
+                    float opened = (stop.angle - angle) * stop.closingSign;
+                    if (opened < 0) {
+                        holdJaw(jaw, stop.angle);
+                        lastJawAngles.put(jaw, stop.angle);
+                    } else if (opened > RELEASE_OPENING) {
+                        stops.remove(jaw);
+                        Grip held = grips.remove(stop.object);
+                        if (held != null) events.add(release(root, stop.object.getId()) + " (jaw " + jaw.getId() + " opened)");
+                    }
+                    continue;
+                }
+                if (last == null || Math.abs(angle - last) < 1e-6f) continue;
                 for (SceneNode object : objects(root)) {
-                    if (originalParents.containsKey(object) || !zone.contains(object) || !zone.jawTouches(jaw, object)) continue;
-                    SceneNode oldParent = object.getParent();
-                    if (!reparentChecked(object, zone.getTool(), () -> true)) continue;
-                    originalParents.put(object, oldParent);
-                    grips.put(object, new Grip(object, jaw, angle, Math.signum(angle - last)));
+                    boolean heldHere = originalParents.containsKey(object) && zone.isGripperPart(object.getParent());
+                    if ((originalParents.containsKey(object) && !heldHere) || !zone.contains(object)
+                            || !zone.jawTouches(jaw, object)) continue;
+                    float closingSign = Math.signum(angle - last);
+                    // Stop on the surface, not wherever this frame's step landed inside the object.
+                    angle = zone.contactAngle(jaw, object, last, angle);
                     holdJaw(jaw, angle);
+                    lastJawAngles.put(jaw, angle);
+                    if (heldHere || !zone.squeezes(jaw, object)) {
+                        // One-sided contact (for example a jaw tip brushing the object) blocks the jaw but lifts nothing.
+                        stops.put(jaw, new Stop(object, angle, closingSign));
+                        break;
+                    }
+                    SceneNode oldParent = object.getParent();
+                    if (!reparentChecked(object, zone.getTool(), () -> true)) {
+                        stops.put(jaw, new Stop(object, angle, closingSign));
+                        break;
+                    }
+                    originalParents.put(object, oldParent);
+                    grips.put(object, new Grip(object, jaw, angle, closingSign));
                     events.add(String.format(Locale.ROOT,
                             "Gripped %s with %s (jaw %s stopped at %.1f degrees). It now moves with the gripper; open the jaw to release it.",
                             object.getId(), zone.getTool().getId(), jaw.getId(), Math.toDegrees(angle)));
@@ -834,11 +865,6 @@ public class ObjectInteractionController {
     private Grip gripOf(Joint jaw) {
         for (Grip grip : grips.values()) if (grip.jaw == jaw) return grip;
         return null;
-    }
-
-    private boolean holdsAny(rsim2.collision.GraspZone zone) {
-        for (SceneNode object : originalParents.keySet()) if (zone.isGripperPart(object.getParent())) return true;
-        return false;
     }
 
     private static void holdJaw(Joint jaw, float angle) {

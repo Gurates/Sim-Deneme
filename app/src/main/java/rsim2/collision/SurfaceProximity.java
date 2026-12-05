@@ -95,6 +95,9 @@ public final class SurfaceProximity {
         }
         public boolean closed() { return closed; }
 
+        /** Diagonal of the surface's bounding box. */
+        public double size() { return root.size(); }
+
         List<Triangle> triangles() { return java.util.Collections.unmodifiableList(Arrays.asList(faces)); }
     }
 
@@ -128,8 +131,24 @@ public final class SurfaceProximity {
     }
 
     public static Measurement measure(Surface jaw, Surface object, Runnable checkActive) {
+        return measure(jaw, object, -1, checkActive);
+    }
+
+    /**
+     * Like {@link #measure(Surface, Surface, Runnable)}, but stops at the first witness pair within
+     * {@code touchDistance}: the answer to "do they touch" without ranking every tied pair of flat faces resting on
+     * each other. Such a result has state "contact" and a witness that is near, not necessarily nearest. When they
+     * do not touch, pairs farther apart than {@code touchDistance} are skipped, so the reported distance only says
+     * it exceeds {@code touchDistance}.
+     */
+    public static Measurement measure(Surface jaw, Surface object, double touchDistance, Runnable checkActive) {
         Search search = new Search(jaw, object, checkActive);
+        search.stopSquared = touchDistance >= 0 ? touchDistance * touchDistance : -1;
         search.visit(jaw.root, object.root);
+        if (search.best <= search.stopSquared) {
+            return new Measurement("contact", Math.sqrt(search.best), search.eps, search.jawFace, search.objectFace,
+                    search.jawPoint, search.objectPoint);
+        }
         boolean overlap = search.crossing;
         if (!overlap && jaw.root.distanceSquared(object.root) == 0) {
             overlap = insideAny(jaw, object, search.eps, checkActive) || insideAny(object, jaw, search.eps, checkActive);
@@ -147,6 +166,7 @@ public final class SurfaceProximity {
         double alignment = -1;
         final Vector3d centerDirection;
         boolean crossing;
+        double stopSquared = -1;
         Triangle jawFace, objectFace;
         final Vector3d jawPoint = new Vector3d(), objectPoint = new Vector3d();
         final Vector3d onEdge = new Vector3d(), onFace = new Vector3d();
@@ -158,8 +178,10 @@ public final class SurfaceProximity {
             centerDirection = object.root.min.add(object.root.max, new Vector3d()).sub(jaw.root.min).sub(jaw.root.max);
             if (centerDirection.lengthSquared() > 0) centerDirection.normalize();
         }
+        /** Pairs farther apart than this cannot change the answer: the best so far, or the touch distance. */
+        double limit() { return stopSquared >= 0 ? Math.min(best, stopSquared) : best; }
         void visit(Branch a, Branch b) {
-            if ((crossing && best == 0) || a.distanceSquared(b) > best) return;
+            if ((crossing && best == 0) || best <= stopSquared || a.distanceSquared(b) > limit()) return;
             check.run();
             if (a.left != null && (b.left == null || a.size() >= b.size())) {
                 boolean leftFirst = a.left.distanceSquared(b) <= a.right.distanceSquared(b);
@@ -171,11 +193,20 @@ public final class SurfaceProximity {
                 visit(a, leftFirst ? b.right : b.left);
             } else {
                 for (int i=a.from; i<a.to; i++) for (int j=b.from; j<b.to; j++) {
+                    if (beyondPlane(jaw.faces[i], object.faces[j]) || beyondPlane(object.faces[j], jaw.faces[i])) continue;
                     testEdges(jaw.faces[i], object.faces[j], false);
                     testEdges(object.faces[j], jaw.faces[i], true);
-                    if (crossing && best == 0) return;
+                    if ((crossing && best == 0) || best <= stopSquared) return;
                 }
             }
+        }
+        /** True when all of {@code t} lies farther than the limit on one side of {@code plane}'s plane. */
+        boolean beyondPlane(Triangle t, Triangle plane) {
+            double l = limit();
+            if (l == Double.POSITIVE_INFINITY) return false;
+            double gap = Math.sqrt(l);
+            double a = planeDistance(t.a, plane), b = planeDistance(t.b, plane), c = planeDistance(t.c, plane);
+            return (a > gap && b > gap && c > gap) || (a < -gap && b < -gap && c < -gap);
         }
         void testEdges(Triangle source, Triangle target, boolean reverse) {
             for (int i=0; i<3; i++) {
@@ -249,7 +280,19 @@ public final class SurfaceProximity {
     // interior with ray parity; boundary points themselves do not establish penetration.
     private static boolean insideAny(Surface source, Surface solid, double eps, Runnable check) {
         if (!solid.closed) return false;
-        for (Triangle t : source.faces) {
+        return insideAny(source, source.root, solid, eps, check);
+    }
+
+    // Only faces near the solid's bounds can have points (or probes, 4*eps off the face) inside it.
+    private static boolean insideAny(Surface source, Branch branch, Surface solid, double eps, Runnable check) {
+        Branch box = solid.root;
+        for (int i = 0; i < 3; i++) {
+            if (branch.max.get(i) < box.min.get(i) - 8 * eps || branch.min.get(i) > box.max.get(i) + 8 * eps) return false;
+        }
+        if (branch.left != null)
+            return insideAny(source, branch.left, solid, eps, check) || insideAny(source, branch.right, solid, eps, check);
+        for (int n = branch.from; n < branch.to; n++) {
+            Triangle t = source.faces[n];
             check.run();
             if (inside(t.center, solid, eps) || inside(t.a, solid, eps)
                     || inside(t.b, solid, eps) || inside(t.c, solid, eps)) return true;
