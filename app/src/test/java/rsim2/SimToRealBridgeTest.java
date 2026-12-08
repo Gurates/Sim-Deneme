@@ -228,6 +228,10 @@ public class SimToRealBridgeTest {
         j1.setInverted(true);
         j1.setZeroOffsetDeg(15.0f);
         j1.setMotorType("DYNAMIXEL");
+        j1.setServoOutput(rsim2.scene.ServoOutput.PCA9685);
+        j1.setI2cAddress(0x41);
+        j1.setMinPulseUs(500);
+        j1.setMaxPulseUs(2500);
 
         SceneNode root = j1.getParentNode();
         rsim2.data.RobotDefinitionDTO dto = rsim2.io.RobotJsonIO.fromSceneGraph(root, testJoints, "TestRobot");
@@ -249,6 +253,50 @@ public class SimToRealBridgeTest {
         assertTrue(restoredJ1.isInverted());
         assertEquals(15.0f, restoredJ1.getZeroOffsetDeg(), 0.01f);
         assertEquals("DYNAMIXEL", restoredJ1.getMotorType());
+        assertEquals(rsim2.scene.ServoOutput.PCA9685, restoredJ1.getServoOutput());
+        assertEquals(0x41, restoredJ1.getI2cAddress());
+        assertEquals(500, restoredJ1.getMinPulseUs());
+        assertEquals(2500, restoredJ1.getMaxPulseUs());
+    }
+
+    @Test
+    public void testRobotWideServoWiringSelection() {
+        var fixed = new Joint("mount", null, null, rsim2.scene.JointType.FIXED, null);
+        List<Joint> robot = new java.util.ArrayList<>(testJoints);
+        robot.add(fixed);
+        assertEquals(rsim2.scene.ServoOutput.DIRECT_PIN, rsim2.scene.ServoMapping.robotOutput(robot));
+        assertEquals(-1, rsim2.scene.ServoMapping.robotI2cAddress(robot));
+
+        rsim2.scene.ServoMapping.applyToRobot(robot, rsim2.scene.ServoOutput.PCA9685, 0x41);
+        assertEquals(rsim2.scene.ServoOutput.PCA9685, rsim2.scene.ServoMapping.robotOutput(robot));
+        assertEquals(0x41, rsim2.scene.ServoMapping.robotI2cAddress(robot));
+        assertEquals(rsim2.scene.ServoOutput.DIRECT_PIN, fixed.getServoOutput());
+
+        testJoints.get(0).setServoOutput(rsim2.scene.ServoOutput.DIRECT_PIN);
+        assertNull(rsim2.scene.ServoMapping.robotOutput(robot));
+
+        rsim2.scene.ServoMapping.applyToRobot(robot, rsim2.scene.ServoOutput.DIRECT_PIN, 0x41);
+        assertEquals(rsim2.scene.ServoOutput.DIRECT_PIN, rsim2.scene.ServoMapping.robotOutput(robot));
+        assertEquals(rsim2.scene.ServoOutput.DIRECT_PIN, rsim2.scene.ServoMapping.robotOutput(List.of()));
+    }
+
+    @Test
+    public void testRobotFilesWithoutServoDriverFieldsLoadAsDirectPins() throws Exception {
+        java.nio.file.Path file = java.nio.file.Files.createTempFile("rsim2-old-robot", ".json");
+        try {
+            java.nio.file.Files.writeString(file, """
+                    {"name":"Old","links":[{"id":"base"},{"id":"arm","parent":"base"}],
+                     "joints":[{"id":"j","type":"revolute","parent":"base","child":"arm","axis":[0,1,0],
+                                "motor":{"type":"SERVO_PWM","pin":9}}]}
+                    """);
+            Joint joint = rsim2.io.RobotJsonIO.toSceneGraph(rsim2.io.RobotJsonIO.load(file.toString())).joints.getFirst();
+            assertEquals(rsim2.scene.ServoOutput.DIRECT_PIN, joint.getServoOutput());
+            assertEquals(9, joint.getPin());
+            assertEquals(544, joint.getMinPulseUs());
+            assertEquals(2400, joint.getMaxPulseUs());
+        } finally {
+            java.nio.file.Files.deleteIfExists(file);
+        }
     }
 
     @Test
@@ -277,8 +325,8 @@ public class SimToRealBridgeTest {
 
         String sketch = TrajectoryExporter.toArduinoSketch(seq, testJoints, 20);
         assertNotNull(sketch);
-        assertTrue(sketch.contains("{ 11, 544, 2400 }, // joint_1"));
-        assertTrue(sketch.contains("{ 12, 544, 2400 }, // joint_2"));
+        assertTrue(sketch.contains("{ DIRECT_PIN, 11, 544, 2400 }, // joint_1"));
+        assertTrue(sketch.contains("{ DIRECT_PIN, 12, 544, 2400 }, // joint_2"));
         assertTrue(sketch.contains("{ 8500, 10000 }"));
         assertTrue(sketch.contains("{ 6500, 12000 }"));
         assertTrue(sketch.contains("TRAJECTORY_LOOP = true"));
@@ -295,7 +343,7 @@ public class SimToRealBridgeTest {
 
         String sketch = TrajectoryExporter.toArduinoSketch(seq, testJoints, 2, "joint_1", 9, true);
         assertTrue(sketch.contains("TRAJECTORY_JOINTS = 1"));
-        assertTrue(sketch.contains("{ 9, 544, 2400 }, // joint_1"));
+        assertTrue(sketch.contains("{ DIRECT_PIN, 9, 544, 2400 }, // joint_1"));
         assertFalse(sketch.contains("joint_2"));
         assertTrue(sketch.contains("0, 500000, 1000000,"));
         assertTrue(sketch.contains("{ 30 },\n    { 4530 },\n    { 9030 },"));
@@ -313,8 +361,8 @@ public class SimToRealBridgeTest {
         assertTrue(missingPin.getMessage().contains("pin/channel for joint_1"));
         testJoints.get(0).setPin(10);
         String sketch = TrajectoryExporter.toArduinoSketch(seq, testJoints, 10);
-        assertTrue(sketch.contains("{ 10, 544, 2400 }, // joint_1"));
-        assertTrue(sketch.contains("{ 9, 544, 2400 }, // joint_2"));
+        assertTrue(sketch.contains("{ DIRECT_PIN, 10, 544, 2400 }, // joint_1"));
+        assertTrue(sketch.contains("{ DIRECT_PIN, 9, 544, 2400 }, // joint_2"));
         assertTrue(sketch.contains("TRAJECTORY_FRAMES = 4"));
         assertTrue(sketch.contains("0, 100000, 200000, 275000,"));
         assertTrue(sketch.contains("{ 9000, 13000 },"));
@@ -381,8 +429,8 @@ public class SimToRealBridgeTest {
 
         String pyCode = TrajectoryExporter.toPythonScript(seq, testJoints, 20);
         assertNotNull(pyCode);
-        assertTrue(pyCode.contains("(18, 544, 2400),  # joint_1"));
-        assertTrue(pyCode.contains("(23, 544, 2400),  # joint_2"));
+        assertTrue(pyCode.contains("(None, 18, 544, 2400),  # joint_1"));
+        assertTrue(pyCode.contains("(None, 23, 544, 2400),  # joint_2"));
         assertTrue(pyCode.contains("(0, (8500, 10500,))"));
         assertTrue(pyCode.contains("(1000000, (6500, 12500,))"));
         assertTrue(pyCode.contains("TRAJECTORY_LOOP = False"));

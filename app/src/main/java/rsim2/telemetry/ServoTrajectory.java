@@ -4,6 +4,8 @@ import rsim2.motion.Keyframe;
 import rsim2.motion.MotionSequence;
 import rsim2.scene.Joint;
 import rsim2.scene.JointType;
+import rsim2.scene.ServoMapping;
+import rsim2.scene.ServoOutput;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -17,14 +19,20 @@ import java.util.TreeMap;
 
 record ServoTrajectory(String name, boolean loop, boolean hasSceneEvents, List<Channel> channels,
                        List<Sample> samples) {
-    static final int MIN_PULSE_US = 544;
-    static final int MAX_PULSE_US = 2400;
     static final int MAX_LATENESS_US = 50_000;
     private static final double ANGLE_TOLERANCE = 0.001;
     private static final int MAX_SAMPLES = 100_000;
     private static final int MAX_TARGETS = 1_000_000;
 
-    record Channel(String id, int pin) {}
+    record Channel(String id, ServoOutput output, int address, int pin, int minUs, int maxUs) {
+        boolean pca9685() {
+            return output == ServoOutput.PCA9685;
+        }
+
+        String target() {
+            return pca9685() ? String.format(Locale.ROOT, "PCA9685 0x%02X channel %d", address, pin) : "Pin " + pin;
+        }
+    }
     record Sample(int timeUs, int[] centidegrees) {}
 
     static ServoTrajectory compile(MotionSequence sequence, List<Joint> joints, int rateHz, float speed,
@@ -79,7 +87,7 @@ record ServoTrajectory(String name, boolean loop, boolean hasSceneEvents, List<C
         }
 
         List<Channel> channels = new ArrayList<>();
-        Set<Integer> pins = new HashSet<>();
+        Set<String> outputs = new HashSet<>();
         for (String id : firstValues.keySet()) {
             Joint joint = model.get(id);
             int pin = selectedJoint != null ? selectedPin : joint.getPin();
@@ -87,11 +95,16 @@ record ServoTrajectory(String name, boolean loop, boolean hasSceneEvents, List<C
             if (pin < 0 || pin > 255) {
                 throw new IllegalArgumentException("Set a valid pin/channel for " + id + " in Inspector > Hardware / Pin Mapping.");
             }
-            if (!pins.add(pin)) throw new IllegalArgumentException("Pin/channel " + pin + " is assigned more than once.");
             if (!"SERVO_PWM".equalsIgnoreCase(joint.getMotorType())) {
                 throw new IllegalArgumentException(id + " uses " + joint.getMotorType() + "; this export requires positional PWM servos.");
             }
-            channels.add(new Channel(id, pin));
+            Channel channel = new Channel(id, joint.getServoOutput(), joint.getI2cAddress(), pin,
+                    joint.getMinPulseUs(), joint.getMaxPulseUs());
+            if (!outputs.add(channel.target())) {
+                throw new IllegalArgumentException(channel.target() + " is assigned more than once.");
+            }
+            ServoMapping.validate(id, channel.output(), channel.address(), pin, channel.minUs(), channel.maxUs());
+            channels.add(channel);
         }
         if (channels.isEmpty()) throw new IllegalArgumentException("The motion has no mapped PWM servo joints.");
 

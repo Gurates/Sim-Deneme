@@ -8,6 +8,7 @@ import rsim2.graphics.Mesh;
 import rsim2.scene.Joint;
 import rsim2.scene.JointType;
 import rsim2.scene.SceneNode;
+import rsim2.scene.ServoOutput;
 
 import java.io.*;
 import java.lang.reflect.Type;
@@ -159,6 +160,10 @@ public class RobotJsonIO {
                             j.getAcceleration(),
                             j.getTargetSpeedRatio()
                     );
+                    jDto.motor.output = j.getServoOutput().name();
+                    jDto.motor.i2cAddress = j.getI2cAddress();
+                    jDto.motor.minPulseUs = j.getMinPulseUs();
+                    jDto.motor.maxPulseUs = j.getMaxPulseUs();
                 } else {
                     jDto.limits = null;
                     jDto.motor = null;
@@ -303,6 +308,12 @@ public class RobotJsonIO {
                     joint.setPin(jDto.motor.pin);
                     joint.setInverted(jDto.motor.inverted);
                     joint.setZeroOffsetDeg(jDto.motor.zeroOffsetDeg);
+                    joint.setServoOutput(ServoOutput.fromString(jDto.motor.output));
+                    if (jDto.motor.i2cAddress > 0) joint.setI2cAddress(jDto.motor.i2cAddress);
+                    if (jDto.motor.minPulseUs > 0 && jDto.motor.maxPulseUs > 0) {
+                        joint.setMinPulseUs(jDto.motor.minPulseUs);
+                        joint.setMaxPulseUs(jDto.motor.maxPulseUs);
+                    }
                     if (jDto.motor.acceleration > 0) {
                         joint.setAcceleration(jDto.motor.acceleration);
                     }

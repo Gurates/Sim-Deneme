@@ -8,6 +8,10 @@ public class MotorDTO {
     public float zeroOffsetDeg = 0.0f;
     public float acceleration = 8.0f;
     public float speedRatio = 1.0f;
+    public String output = "DIRECT_PIN";
+    public int i2cAddress = 0x40;
+    public int minPulseUs = 544;
+    public int maxPulseUs = 2400;
 
     public MotorDTO() {}
 

@@ -6,6 +6,8 @@ import rsim2.motion.MotionEvent;
 import rsim2.motion.MotionSequence;
 import rsim2.scene.Joint;
 import rsim2.scene.JointType;
+import rsim2.scene.ServoMapping;
+import rsim2.scene.ServoOutput;
 import rsim2.telemetry.TrajectoryExporter;
 
 import java.util.ArrayList;
@@ -79,6 +81,71 @@ class ServoExportFidelityTest {
         String python = TrajectoryExporter.toPythonScript(motion, List.of(shoulder), 20);
         assertTrue(python.contains("capture/release events are not hardware commands"));
         assertEquals(new Command(1000000, List.of(10500)), pythonCommands(python).getLast());
+    }
+
+    @Test
+    void exportsPca9685ChannelsWithTheirOwnPulseRange() {
+        Joint base = servo("base", 9);
+        Joint elbow = servo("elbow", 3);
+        elbow.setServoOutput(ServoOutput.PCA9685);
+        elbow.setMinPulseUs(500);
+        elbow.setMaxPulseUs(2500);
+        Joint wrist = servo("wrist", 4);
+        wrist.setServoOutput(ServoOutput.PCA9685);
+        wrist.setI2cAddress(0x41);
+        var motion = new MotionSequence("Driver board", 1, false);
+        motion.addKeyframe(new Keyframe(0, Map.of("base", 0f, "elbow", 45f, "wrist", -30f)));
+        motion.addKeyframe(new Keyframe(1, Map.of("base", 10f, "elbow", 0f, "wrist", 0f)));
+        var joints = List.of(base, elbow, wrist);
+
+        String sketch = TrajectoryExporter.toArduinoSketch(motion, joints, 10);
+        assertTrue(sketch.contains("#define RSIM2_SERVO_FORMAT 2"));
+        assertTrue(sketch.contains("#include <Servo.h>"));
+        assertTrue(sketch.contains("#include <Wire.h>"));
+        assertTrue(sketch.contains("{ DIRECT_PIN, 9, 544, 2400 }, // base"));
+        assertTrue(sketch.contains("{ 0x40, 3, 500, 2500 }, // elbow"));
+        assertTrue(sketch.contains("{ 0x41, 4, 544, 2400 }, // wrist"));
+        assertTrue(sketch.contains("PCA9685_BOARDS[] = { 0x40, 0x41 }"));
+        assertTrue(sketch.contains("constexpr size_t DIRECT_SERVOS = 1;"));
+        assertTrue(sketch.contains("SERVO_OUTPUT[TRAJECTORY_JOINTS] = { 0, 0xFF, 0xFF }"));
+        assertTrue(sketch.contains("((uint32_t)us * 25 + 61) / 122"));
+        assertTrue(sketch.contains("PCA9685_PRESCALE = " + ServoMapping.PCA9685_PRESCALE));
+        assertEquals(arduinoCommands(sketch), pythonCommands(TrajectoryExporter.toPythonScript(motion, joints, 10)));
+
+        var boardMotion = new MotionSequence("Board only", 1, false);
+        boardMotion.addKeyframe(new Keyframe(0, Map.of("elbow", 45f, "wrist", -30f)));
+        boardMotion.addKeyframe(new Keyframe(1, Map.of("elbow", 0f, "wrist", 0f)));
+        String boardOnly = TrajectoryExporter.toArduinoSketch(boardMotion, List.of(elbow, wrist), 10);
+        assertFalse(boardOnly.contains("Servo.h"));
+        assertFalse(boardOnly.contains("outputs["));
+
+        String python = TrajectoryExporter.toPythonScript(motion, joints, 10);
+        assertTrue(python.contains("(None, 9, 544, 2400),  # base"));
+        assertTrue(python.contains("(0x40, 3, 500, 2500),  # elbow"));
+        assertTrue(python.contains("ServoKit(channels=16, address=address, frequency=50)"));
+        assertFalse(python.contains("USE_PCA9685"));
+
+        wrist.setI2cAddress(0x40);
+        wrist.setPin(3);
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> TrajectoryExporter.toArduinoSketch(motion, joints, 10))
+                .getMessage().contains("PCA9685 0x40 channel 3 is assigned more than once"));
+        wrist.setPin(16);
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> TrajectoryExporter.toArduinoSketch(motion, joints, 10))
+                .getMessage().contains("channel from 0 to 15"));
+        wrist.setPin(4);
+        base.setMinPulseUs(400);
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> TrajectoryExporter.toArduinoSketch(motion, joints, 10))
+                .getMessage().contains("Use 544–2400 us"));
+    }
+
+    @Test
+    void pca9685TicksMatchTheBoardClock() {
+        assertEquals(122, Math.round(25_000_000.0 / (4096 * 50)));
+        assertEquals(ServoMapping.PCA9685_PRESCALE + 1, Math.round(25_000_000.0 / (4096 * 50)));
+        for (int us = 400; us <= 2600; us++) {
+            double exact = us * 25_000_000.0 / ((ServoMapping.PCA9685_PRESCALE + 1) * 1_000_000.0);
+            assertEquals(Math.round(exact), ServoMapping.pca9685Ticks(us), "pulse " + us);
+        }
     }
 
     private static Joint servo(String name, int pin) {

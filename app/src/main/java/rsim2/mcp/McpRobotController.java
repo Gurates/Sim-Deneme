@@ -542,6 +542,10 @@ public final class McpRobotController {
             item.add("zero_rotation_xyzw", McpRobotSnapshot.rotation(joint.getOriginRotation()));
             item.addProperty("motor_type", joint.getMotorType());
             item.addProperty("pin", joint.getPin());
+            item.addProperty("servo_output", joint.getServoOutput().name());
+            if (joint.getServoOutput() == rsim2.scene.ServoOutput.PCA9685) item.addProperty("i2c_address", joint.getI2cAddress());
+            item.addProperty("min_pulse_us", joint.getMinPulseUs());
+            item.addProperty("max_pulse_us", joint.getMaxPulseUs());
             item.addProperty("inverted", joint.isInverted());
             item.addProperty("zero_offset_degrees", joint.getZeroOffsetDeg());
             var motor = joint.getMotor();

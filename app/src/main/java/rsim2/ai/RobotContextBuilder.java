@@ -82,7 +82,9 @@ public class RobotContextBuilder {
                 sb.append(String.format(Locale.ROOT, "  - Motor: Speed=%.0f%%, Accel=%.1f rad/s²",
                         j.getMotor().getTargetSpeedRatio() * 100.0f, j.getMotor().getAcceleration()));
                 if (j.getPin() >= 0) {
-                    sb.append(String.format(Locale.ROOT, ", Hardware Pin=%d", j.getPin()));
+                    sb.append(j.getServoOutput() == rsim2.scene.ServoOutput.PCA9685
+                            ? ", Hardware=" + rsim2.scene.ServoMapping.describe(j)
+                            : String.format(Locale.ROOT, ", Hardware Pin=%d", j.getPin()));
                 }
                 sb.append("\n");
             }

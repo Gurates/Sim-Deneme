@@ -9,9 +9,11 @@ import org.junit.jupiter.api.Test;
 import rsim2.scene.Joint;
 import rsim2.scene.JointType;
 import rsim2.scene.SceneNode;
+import rsim2.scene.ServoOutput;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -63,16 +65,12 @@ class FirmataBridgeTest {
         manager.streamCurrentJointStates(joints, 0);
 
         board.expectMessage(0xF4, 9, 4);
-        board.expectMessage(0xE9, 70, 0);
+        board.expectMessage(0xE9, 114, 9);
         board.expectMessage(0xF4, 17, 4);
-        board.expectMessage(0xF0, 0x6F, 17, 80, 0, 0, 0, 0xF7);
+        board.expectMessage(0xF0, 0x6F, 17, 89, 10, 0, 0, 0xF7);
 
         shoulder.setAngle((float) Math.toRadians(31));
-        await(() -> {
-            manager.streamCurrentJointStates(joints, 0.02f);
-            return !board.commands.isEmpty();
-        });
-        board.expectMessage(0xE9, 69, 0);
+        board.awaitMessage(() -> manager.streamCurrentJointStates(joints, 0.02f), 0xE9, 103, 9);
 
         manager.triggerEmergencyStop();
         manager.resetEmergencyStop();
@@ -120,6 +118,69 @@ class FirmataBridgeTest {
         assertTrue(board.closed);
     }
 
+    @Test
+    void drivesPca9685ChannelsOverFirmataI2c() throws InterruptedException {
+        Joint base = pcaJoint("base", 0x40, 0);
+        Joint elbow = pcaJoint("elbow", 0x40, 1);
+        elbow.setMinPulseUs(500);
+        elbow.setMaxPulseUs(2500);
+        elbow.setAngle((float) Math.toRadians(45));
+        List<Joint> joints = List.of(base, elbow);
+
+        manager.registerJoints(joints);
+        manager.setLiveSyncEnabled(true);
+        manager.streamCurrentJointStates(joints, 0);
+
+        board.expectI2cWrite(0x40, 0x00, 0x10);
+        board.expectI2cWrite(0x40, 0xFE, 121);
+        board.expectI2cWrite(0x40, 0x00, 0x20);
+        board.expectI2cWrite(0x40, 0x06, 0, 0, 0x2E, 0x01, 0, 0, 0x9A, 0x01);
+
+        elbow.setAngle((float) Math.toRadians(46));
+        board.awaitMessage(() -> manager.streamCurrentJointStates(joints, 0.02f), i2cWrite(0x40, 0x0A, 0, 0, 0x9C, 0x01));
+        board.expectIdle();
+
+        elbow.setPin(0);
+        assertFalse(bridge.verifyMapping(joints));
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> manager.setLiveSyncEnabled(true))
+                .getMessage().contains("PCA9685 0x40 channel 0 is assigned more than once"));
+        elbow.setPin(16);
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> manager.setLiveSyncEnabled(true))
+                .getMessage().contains("channel from 0 to 15"));
+    }
+
+    @Test
+    void stopsLiveSyncWhenNoPca9685Answers() throws InterruptedException {
+        List<Joint> joints = List.of(pcaJoint("base", 0x41, 0));
+        manager.registerJoints(joints);
+        manager.setLiveSyncEnabled(true);
+        manager.streamCurrentJointStates(joints, 0);
+
+        await(() -> !manager.isLiveSyncEnabled());
+        assertTrue(bridge.getStats().getLastError().contains("No PCA9685 answered at I2C address 0x41"));
+        board.expectIdle();
+    }
+
+    private static int[] i2cWrite(int address, int... data) {
+        int[] message = new int[data.length * 2 + 5];
+        message[0] = 0xF0;
+        message[1] = 0x76;
+        message[2] = address;
+        for (int i = 0; i < data.length; i++) {
+            message[4 + 2 * i] = data[i] & 0x7F;
+            message[5 + 2 * i] = data[i] >> 7;
+        }
+        message[message.length - 1] = 0xF7;
+        return message;
+    }
+
+    private static Joint pcaJoint(String name, int address, int channel) {
+        Joint joint = joint(name, channel);
+        joint.setServoOutput(ServoOutput.PCA9685);
+        joint.setI2cAddress(address);
+        return joint;
+    }
+
     private static Joint joint(String name, int pin) {
         Joint joint = new Joint(name, new SceneNode(name + "Base"), new SceneNode(name + "Link"),
                 JointType.REVOLUTE, new Vector3f(0, 0, 1), -(float) Math.PI, (float) Math.PI, 2);
@@ -140,6 +201,7 @@ class FirmataBridgeTest {
         private Parser parser;
         private Runnable onDisconnect;
         private boolean closed;
+        private final Set<Integer> pcaAddresses = Set.of(0x40);
 
         @Override
         public void start() {}
@@ -165,11 +227,36 @@ class FirmataBridgeTest {
                     case 0x6D -> reply(0xF0, 0x6E, message[2], 0, 0, 0xF7);
                     case 0x69 -> analogMapping();
                     case 0x6F -> commands.add(message);
+                    case 0x76 -> i2cRequest(message);
                     default -> { }
                 }
             } else if (message[0] == 0xF4 || (message[0] & 0xF0) == 0xE0) {
                 commands.add(message);
             }
+        }
+
+        private void i2cRequest(int[] message) {
+            int address = message[2];
+            if ((message[3] & 0x18) == 0) {
+                commands.add(message);
+            } else if (pcaAddresses.contains(address)) {
+                reply(0xF0, 0x77, address, 0, message[4], message[5], 0x20, 0, 0xF7);
+            }
+        }
+
+        private void expectI2cWrite(int address, int... data) throws InterruptedException {
+            expectMessage(i2cWrite(address, data));
+        }
+
+        /** Keeps streaming until the target command arrives; rate limiting may send intermediate positions first. */
+        private void awaitMessage(Runnable stream, int... message) throws InterruptedException {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (System.nanoTime() < deadline) {
+                stream.run();
+                int[] actual = commands.poll(20, TimeUnit.MILLISECONDS);
+                if (actual != null && Arrays.equals(message, actual)) return;
+            }
+            fail("Timed out waiting for " + Arrays.toString(message));
         }
 
         private void capabilities() {
@@ -204,7 +291,8 @@ class FirmataBridgeTest {
         }
 
         private void expectMessage(int... message) throws InterruptedException {
-            assertArrayEquals(message, commands.poll(2, TimeUnit.SECONDS));
+            int[] actual = commands.poll(2, TimeUnit.SECONDS);
+            assertArrayEquals(message, actual, () -> Arrays.toString(actual));
         }
 
         private void expectIdle() throws InterruptedException {

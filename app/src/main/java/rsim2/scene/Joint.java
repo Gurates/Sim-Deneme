@@ -20,6 +20,10 @@ public class Joint {
     private boolean inverted = false;
     private float zeroOffsetDeg = 0.0f;
     private String motorType = "SERVO_PWM";
+    private ServoOutput servoOutput = ServoOutput.DIRECT_PIN;
+    private int i2cAddress = ServoMapping.PCA9685_DEFAULT_ADDRESS;
+    private int minPulseUs = ServoMapping.DEFAULT_MIN_PULSE_US;
+    private int maxPulseUs = ServoMapping.DEFAULT_MAX_PULSE_US;
 
     public Joint(String id, SceneNode parentNode, SceneNode childNode, Vector3f axis) {
         this(id, parentNode, childNode, JointType.REVOLUTE, axis, -(float) Math.PI, (float) Math.PI, 2.0f);
@@ -157,6 +161,38 @@ public class Joint {
 
     public void setMotorType(String motorType) {
         this.motorType = motorType != null ? motorType : "SERVO_PWM";
+    }
+
+    public ServoOutput getServoOutput() {
+        return servoOutput;
+    }
+
+    public void setServoOutput(ServoOutput servoOutput) {
+        this.servoOutput = servoOutput != null ? servoOutput : ServoOutput.DIRECT_PIN;
+    }
+
+    public int getI2cAddress() {
+        return i2cAddress;
+    }
+
+    public void setI2cAddress(int i2cAddress) {
+        this.i2cAddress = i2cAddress;
+    }
+
+    public int getMinPulseUs() {
+        return minPulseUs;
+    }
+
+    public void setMinPulseUs(int minPulseUs) {
+        this.minPulseUs = minPulseUs;
+    }
+
+    public int getMaxPulseUs() {
+        return maxPulseUs;
+    }
+
+    public void setMaxPulseUs(int maxPulseUs) {
+        this.maxPulseUs = maxPulseUs;
     }
 
     public float getAcceleration() {

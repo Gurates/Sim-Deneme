@@ -4,6 +4,7 @@ import imgui.ImGui;
 import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImBoolean;
+import imgui.type.ImInt;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.util.tinyfd.TinyFileDialogs;
@@ -12,6 +13,8 @@ import rsim2.bridge.FirmataBridge;
 import rsim2.motion.MotionPlayer;
 import rsim2.motion.MotionSequence;
 import rsim2.scene.Joint;
+import rsim2.scene.ServoMapping;
+import rsim2.scene.ServoOutput;
 import rsim2.telemetry.TrajectoryExporter;
 
 import java.util.List;
@@ -22,6 +25,7 @@ import static org.lwjgl.system.MemoryStack.stackPush;
 
 public class BridgePanel {
     private static final int EXPORT_RATE_HZ = 50;
+    private static final String[] WIRING_LABELS = {"Board pins (no driver)", "PCA9685 servo driver"};
 
     private boolean visible = false;
     private final ImBoolean isOpen = new ImBoolean(false);
@@ -32,6 +36,7 @@ public class BridgePanel {
     private List<String> serialPorts;
     private String selectedPort = "";
     private String firmataMessage = "";
+    private final ImInt wiringAddress = new ImInt();
 
     public BridgePanel(MotionPlayer motionPlayer) {
         this(motionPlayer, null);
@@ -62,9 +67,13 @@ public class BridgePanel {
     public void render() {
         if (!visible) return;
 
-        ImGui.setNextWindowSize(410.0f, 365.0f, ImGuiCond.FirstUseEver);
+        ImGui.setNextWindowSize(410.0f, 460.0f, ImGuiCond.FirstUseEver);
         ImGui.setNextWindowSizeConstraints(325.0f, 270.0f, Float.MAX_VALUE, Float.MAX_VALUE);
         if (ImGui.begin("Sim2Real", isOpen, ImGuiWindowFlags.NoCollapse)) {
+            renderServoWiring();
+            ImGui.spacing();
+            ImGui.separator();
+            ImGui.spacing();
             renderFirmata();
             ImGui.spacing();
             ImGui.separator();
@@ -73,6 +82,53 @@ public class BridgePanel {
         }
         ImGui.end();
         visible = isOpen.get();
+    }
+
+    private void renderServoWiring() {
+        ImGui.text("Servo wiring");
+        boolean hasJoints = joints != null && !joints.isEmpty();
+        boolean streaming = BridgeManager.getInstance().isLiveSyncEnabled();
+        ServoOutput output = ServoMapping.robotOutput(joints);
+        int address = ServoMapping.robotI2cAddress(joints);
+
+        ImGui.beginDisabled(!hasJoints || streaming);
+        ImGui.setNextItemWidth(200.0f);
+        String preview = output == null ? "Mixed (set per joint)" : WIRING_LABELS[output.ordinal()];
+        if (ImGui.beginCombo("##servoWiring", preview)) {
+            for (ServoOutput option : ServoOutput.values()) {
+                if (ImGui.selectable(WIRING_LABELS[option.ordinal()], option == output)) {
+                    int target = address != -1 ? address : ServoMapping.PCA9685_DEFAULT_ADDRESS;
+                    ServoMapping.applyToRobot(joints, option, target);
+                }
+            }
+            ImGui.endCombo();
+        }
+        if (ImGui.isItemHovered()) {
+            ImGui.setTooltip("Applies to every joint of this robot. Mixed wiring can be set per joint in the Inspector.");
+        }
+
+        if (output == ServoOutput.PCA9685) {
+            ImGui.sameLine();
+            ImGui.setNextItemWidth(80.0f);
+            wiringAddress.set(Math.max(0, InspectorPanel.I2C_ADDRESSES.indexOf(address)));
+            if (ImGui.combo("I2C##servoWiringAddress", wiringAddress, InspectorPanel.I2C_ADDRESS_LABELS)) {
+                ServoMapping.applyToRobot(joints, ServoOutput.PCA9685, InspectorPanel.I2C_ADDRESSES.get(wiringAddress.get()));
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip("0x40 unless the address jumpers (A0-A5) on the board are soldered.");
+            }
+        }
+        ImGui.endDisabled();
+
+        if (!hasJoints) {
+            ImGui.textDisabled("Load a robot to set its servo wiring.");
+        } else if (output == ServoOutput.PCA9685) {
+            ImGui.textWrapped("Inspector pin numbers are PCA9685 channels (0-15). Connect the board to SDA/SCL "
+                    + "and power the servos from its V+ terminal.");
+        } else if (output == ServoOutput.DIRECT_PIN) {
+            ImGui.textDisabled("Servo signal wires go straight to board pins.");
+        }
+        if (streaming) ImGui.textDisabled("Stop live sync to change the wiring.");
     }
 
     private void renderFirmata() {
@@ -137,7 +193,7 @@ public class BridgePanel {
         if (!error.isEmpty()) ImGui.textWrapped(error);
         if (stopped) ImGui.textWrapped("E-stop active. Live sync requires a manual restart.");
         if (disconnected) {
-            ImGui.textWrapped("Upload StandardFirmata (57600 baud) and assign servo pins in the Inspector.");
+            ImGui.textWrapped("Upload StandardFirmata (57600 baud) and assign servo pins or channels in the Inspector.");
         } else if (connected) {
             ImGui.textWrapped("Live sync starts at the current pose. Servos can hold their last target after a stop.");
         }

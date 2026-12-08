@@ -16,9 +16,13 @@ import rsim2.scene.Joint;
 import rsim2.scene.JointType;
 import rsim2.scene.MotorController;
 import rsim2.scene.SceneNode;
+import rsim2.scene.ServoMapping;
+import rsim2.scene.ServoOutput;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.stream.IntStream;
 
 public class InspectorPanel {
     private final Engine engine;
@@ -38,6 +42,16 @@ public class InspectorPanel {
     private final ImInt jointPinVal = new ImInt();
     private final ImBoolean jointInvertVal = new ImBoolean();
     private final float[] jointOffsetArr = new float[1];
+    private final ImInt jointOutputVal = new ImInt();
+    private final ImInt jointAddressVal = new ImInt();
+    private final int[] jointPulseArr = new int[2];
+
+    static final String[] OUTPUT_LABELS = Arrays.stream(ServoOutput.values())
+            .map(ServoOutput::label).toArray(String[]::new);
+    static final List<Integer> I2C_ADDRESSES = IntStream.rangeClosed(0x40, 0x7F)
+            .filter(address -> address != 0x70).boxed().toList();
+    static final String[] I2C_ADDRESS_LABELS = I2C_ADDRESSES.stream()
+            .map(address -> String.format("0x%02X", address)).toArray(String[]::new);
 
     public InspectorPanel(Engine engine, SceneNode rootNode, SelectionManager selectionManager, List<Joint> joints,
             CommandHistory commandHistory) {
@@ -305,13 +319,58 @@ public class InspectorPanel {
                 ImGui.spacing();
                 ImGui.textColored(0.2f, 0.7f, 1.0f, 1.0f, "Hardware / Pin Mapping");
 
-                jointPinVal.set(existingJoint.getPin());
-                ImGui.setNextItemWidth(140.0f);
-                if (ImGui.inputInt("Pin / GPIO / I2C Ch##hwPin", jointPinVal)) {
-                    existingJoint.setPin(jointPinVal.get());
+                jointOutputVal.set(existingJoint.getServoOutput().ordinal());
+                ImGui.setNextItemWidth(180.0f);
+                if (ImGui.combo("Connection##hwOutput", jointOutputVal, OUTPUT_LABELS)) {
+                    existingJoint.setServoOutput(ServoOutput.values()[jointOutputVal.get()]);
                 }
                 if (ImGui.isItemHovered()) {
-                    ImGui.setTooltip("Arduino pin, Raspberry Pi GPIO, or PCA9685 channel (0-15). -1 means unassigned.");
+                    ImGui.setTooltip("Board pin: servo signal wire goes to an Arduino/GPIO pin.\n"
+                            + "PCA9685 driver: servo plugs into a channel of an I2C servo driver board.");
+                }
+
+                boolean pca = existingJoint.getServoOutput() == ServoOutput.PCA9685;
+                if (pca) {
+                    jointAddressVal.set(Math.max(0, I2C_ADDRESSES.indexOf(existingJoint.getI2cAddress())));
+                    ImGui.setNextItemWidth(180.0f);
+                    if (ImGui.combo("I2C Address##hwAddr", jointAddressVal, I2C_ADDRESS_LABELS)) {
+                        existingJoint.setI2cAddress(I2C_ADDRESSES.get(jointAddressVal.get()));
+                    }
+                    if (ImGui.isItemHovered()) {
+                        ImGui.setTooltip("0x40 unless the address jumpers (A0-A5) on the board are soldered.");
+                    }
+                }
+
+                jointPinVal.set(existingJoint.getPin());
+                ImGui.setNextItemWidth(180.0f);
+                if (ImGui.inputInt(pca ? "Channel##hwPin" : "Pin##hwPin", jointPinVal)) {
+                    existingJoint.setPin(Math.max(-1, jointPinVal.get()));
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(pca ? "PCA9685 channel (0-15) the servo is plugged into. -1 means unassigned."
+                            : "Arduino pin or Raspberry Pi GPIO. -1 means unassigned.");
+                }
+
+                jointPulseArr[0] = existingJoint.getMinPulseUs();
+                jointPulseArr[1] = existingJoint.getMaxPulseUs();
+                ImGui.setNextItemWidth(180.0f);
+                if (ImGui.dragInt2("Pulse (us)##hwPulse", jointPulseArr, 2.0f,
+                        ServoMapping.PCA9685_MIN_PULSE_US, ServoMapping.PCA9685_MAX_PULSE_US)) {
+                    existingJoint.setMinPulseUs(jointPulseArr[0]);
+                    existingJoint.setMaxPulseUs(jointPulseArr[1]);
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("Pulse widths for servo 0 and 180 degrees. Arduino Servo default: 544-2400 us.");
+                }
+
+                if (existingJoint.getPin() >= 0) {
+                    try {
+                        ServoMapping.validate(existingJoint);
+                    } catch (IllegalArgumentException error) {
+                        ImGui.pushTextWrapPos(0.0f);
+                        ImGui.textColored(1.0f, 0.45f, 0.35f, 1.0f, error.getMessage());
+                        ImGui.popTextWrapPos();
+                    }
                 }
 
                 jointInvertVal.set(existingJoint.isInverted());
