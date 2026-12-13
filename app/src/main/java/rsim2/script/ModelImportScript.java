@@ -121,6 +121,7 @@ public class ModelImportScript {
 
             if (targetRoot != null) {
                 targetRoot.addChild(newNode);
+                placeBesideRobot(targetRoot, newNode);
             }
 
             Engine engine = Engine.getInstance();
@@ -137,6 +138,27 @@ public class ModelImportScript {
             e.printStackTrace();
             return null;
         }
+    }
+
+    static void placeBesideRobot(SceneNode root, SceneNode object) {
+        rsim2.collision.AABB robot = null;
+        for (SceneNode child : root.getChildren()) {
+            if (child == object || !child.isRobotPart() || !hasGeometry(child)) continue;
+            rsim2.collision.AABB bounds = rsim2.scene.ObjectInteractionController.objectBounds(child);
+            robot = robot == null ? bounds : new rsim2.collision.AABB(
+                    new Vector3f(robot.getMin()).min(bounds.getMin()), new Vector3f(robot.getMax()).max(bounds.getMax()));
+        }
+        if (robot == null) return;
+        rsim2.collision.AABB bounds = rsim2.scene.ObjectInteractionController.objectBounds(object);
+        if (!robot.intersects(bounds)) return;
+        float gap = Math.max(0.01f, bounds.getExtents().x * 0.25f);
+        object.getLocalPosition().x += robot.getMax().x + gap - bounds.getMin().x;
+    }
+
+    private static boolean hasGeometry(SceneNode node) {
+        if (!node.getMeshes().isEmpty() || node.getCollisionShape() != null) return true;
+        for (SceneNode child : node.getChildren()) if (hasGeometry(child)) return true;
+        return false;
     }
 
     public static List<SceneNode> importModels(String... filePaths) {

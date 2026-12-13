@@ -234,7 +234,6 @@ public final class McpRobotController {
                 throw new IllegalArgumentException("Invalid target or limit exceeded for " + entry.getKey());
             validated.put(joint, (float) radians);
         }
-        // Validate the entire request before changing any motors.
         takeControl.run();
         player.bindJoints(joints);
         player.pause();
@@ -263,7 +262,6 @@ public final class McpRobotController {
             player.loadSequence(sequence);
             if (pick != null) player.rememberInteractionStart(pick.object(), interactions);
             for (var event : events) player.rememberInteractionStart(event.object(), interactions);
-            // Jaw grips are not recorded as events, so remember every object for a faithful replay.
             if (advancedTrajectory) for (SceneNode object : ObjectInteractionController.objects(root))
                 player.rememberInteractionStart(object, interactions);
             player.setPlaybackSpeed(1);
@@ -307,7 +305,7 @@ public final class McpRobotController {
                 if (ObjectInteractionController.findNode(root, pick.object().getId()) != pick.object()
                         || ObjectInteractionController.findNode(root, pick.tool().getId()) != pick.tool())
                     throw new IllegalArgumentException("Pick object or tool removed.");
-                if (!captured && !pick.objectPose().equals(pick.object().getWorldTransform(), .0001f))
+                if (!captured && !pick.objectPose().equals(pick.object().getWorldTransform(), interactions.planPoseTolerance(pick.object())))
                     throw new IllegalArgumentException("Object moved after pick planning.");
                 if (!captured && player.getCurrentTime() >= pick.captureTime() - .00001f) {
                     if (TopDownPickPlanner.direction(pick.tool(), pick.axis()).dot(new Vector3f(0,-1,0)) < .999f)
@@ -352,7 +350,6 @@ public final class McpRobotController {
         if (advancedTrajectory || pick != null) {
             player.setPlaybackSpeed(1);
             float time = player.getCurrentTime();
-            // Respect intermediate corners even when a render frame spans several waypoints.
             for (Keyframe frame : sequence.getKeyframes())
                 if (frame.getTimeSeconds() > time) return Math.min(delta, frame.getTimeSeconds() - time);
         }
@@ -478,7 +475,6 @@ public final class McpRobotController {
         sequence.setIncomplete(false);
     }
 
-    /** Latest jaw grip or release message, reported with the task status. */
     public void noteGripEvent(String event) { lastGripEvent = event; }
 
     private JsonArray graspZones(SceneNode root, List<Joint> joints) {
@@ -592,7 +588,7 @@ public final class McpRobotController {
         item.add("world_transform", McpRobotSnapshot.matrix(node.getWorldTransform()));
         item.add("meshes", McpRobotSnapshot.meshes(node));
         if (node.getCollisionShape() != null) item.add("collision_shape", McpRobotSnapshot.shape(node.getCollisionShape()));
-        if (interactions.isHeld(node) && node.getParent() != null) item.addProperty("held_by", node.getParent().getId());
+        if (interactions.isHeld(node) && interactions.holderOf(node) != null) item.addProperty("held_by", interactions.holderOf(node).getId());
         var bounds = ObjectInteractionController.objectBounds(node);
         item.add("bounds_min", coordinates(bounds.getMin()));
         item.add("bounds_max", coordinates(bounds.getMax()));

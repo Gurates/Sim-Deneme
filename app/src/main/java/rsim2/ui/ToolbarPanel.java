@@ -165,7 +165,7 @@ public class ToolbarPanel {
         }
 
 
-        boolean isPlaying = (motionPlayer != null && motionPlayer.isPlaying());
+        boolean isPlaying = (motionPlayer != null && motionPlayer.isPlaying()) || engine.isMovingToMotionStart();
         String playbackBlockReason = isPlaying ? null : engine.motionPlaybackBlockReason();
         if (isPlaying) {
             ImGui.pushStyleColor(ImGuiCol.Button, 0.85f, 0.50f, 0.15f, 1.0f);
@@ -197,7 +197,7 @@ public class ToolbarPanel {
             }
         }
         if (ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
-            ImGui.setTooltip(isPlaying ? "Pause Motion" : engine.motionPlaybackHint());
+            ImGui.setTooltip(engine.isMovingToMotionStart() ? "Moving to the motion's first pose" : isPlaying ? "Pause Motion" : engine.motionPlaybackHint());
         }
 
         ImGui.sameLine();

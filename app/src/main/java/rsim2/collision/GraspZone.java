@@ -14,16 +14,10 @@ import java.util.*;
 public final class GraspZone {
     private static final int SWEEP_SAMPLES = 24;
     private static final float MARGIN_FRACTION = 0.05f;
-    /** Surfaces closer than this fraction of the smaller part's size count as touching. */
     private static final double TOUCH_FRACTION = 0.002;
-    /** Halvings used to find the jaw angle of first contact between two frames. */
     private static final int CONTACT_STEPS = 10;
     private static final Runnable NO_CHECK = () -> {};
 
-    /**
-     * Triangles of a node in its own frame (9 coordinates each) and their search tree, built once and rebuilt only
-     * when the node's geometry changes. Moving the node never rebuilds it.
-     */
     private record LocalSurface(Object source, double[] triangles, SurfaceProximity.Surface surface) {
         int count() { return triangles.length / 9; }
     }
@@ -78,10 +72,6 @@ public final class GraspZone {
         return thread;
     });
 
-    /**
-     * Builds the gripper's triangle trees off the render thread, so the first grip does not stall a frame while
-     * a detailed jaw mesh is indexed. A part still being prepared is built on demand if it is needed first.
-     */
     private static void prepareInBackground(List<SceneNode> parts) {
         for (SceneNode part : parts) {
             if (isPrepared(part) || !PREPARING.add(part)) continue;
@@ -89,7 +79,6 @@ public final class GraspZone {
                 try {
                     localSurface(part);
                 } catch (RuntimeException ignored) {
-                    // Built again, and reported, on demand.
                 } finally {
                     PREPARING.remove(part);
                 }
@@ -116,7 +105,7 @@ public final class GraspZone {
         boolean toolMovedByArm = false;
         for (Joint other : joints) {
             if (other == joint || other.getType() == JointType.FIXED || other.getChildNode() == null) continue;
-            if (isAncestor(jaw, other.getChildNode())) return false; // not terminal: a joint below the jaw
+            if (isAncestor(jaw, other.getChildNode())) return false;
             if (isAncestor(other.getChildNode(), tool)) toolMovedByArm = true;
         }
         return toolMovedByArm;
@@ -182,18 +171,10 @@ public final class GraspZone {
         return false;
     }
 
-    /**
-     * True when a moving jaw's real surface, at its current angle, touches or overlaps {@code object}. Boxes only
-     * pre-filter; the decision uses the triangles, so a curved jaw does not grip with the empty space it encloses.
-     */
     public boolean jawTouches(Joint jaw, SceneNode object) {
         return touchPoint(geometryNodes(jaw.getChildNode(), null), object) != null;
     }
 
-    /**
-     * True when {@code jaw} touches {@code object} and another part of this gripper (another jaw, a fixed jaw or
-     * the palm) touches it from the opposite side: the object is squeezed, not just brushed by one jaw.
-     */
     public boolean squeezes(Joint jaw, SceneNode object) {
         Vector3d jawPoint = touchPoint(geometryNodes(jaw.getChildNode(), null), object);
         if (jawPoint == null) return false;
@@ -207,7 +188,6 @@ public final class GraspZone {
         return false;
     }
 
-    /** Robot nodes with geometry under {@code from}, skipping the subtree of {@code except}. */
     private static List<SceneNode> geometryNodes(SceneNode from, SceneNode except) {
         List<SceneNode> nodes = new ArrayList<>();
         for (SceneNode node : subtree(from)) {
@@ -216,7 +196,6 @@ public final class GraspZone {
         return nodes;
     }
 
-    /** A point on {@code object} where it touches one of {@code robotParts}, or null when nothing touches. */
     private static Vector3d touchPoint(List<SceneNode> robotParts, SceneNode object) {
         List<SceneNode> objectParts = new ArrayList<>();
         List<OBB> objectBoxes = new ArrayList<>();
@@ -238,12 +217,6 @@ public final class GraspZone {
         return null;
     }
 
-    /**
-     * World point on {@code objectPart} where it touches {@code robotPart}, or null. The pair is measured in the
-     * frame of the part with more triangles, whose cached tree is reused; only the smaller one is moved into it.
-     * Contact and overlap survive any affine change of frame, so the result matches a world-space test.
-     * Returns a non-finite point when there are no triangles to refine with (the caller trusts the boxes).
-     */
     private static Vector3d touch(SceneNode robotPart, SceneNode objectPart) {
         LocalSurface robot = localSurface(robotPart), object = localSurface(objectPart);
         if (robot.surface == null || object.surface == null) return new Vector3d(Double.NaN);
@@ -276,11 +249,6 @@ public final class GraspZone {
         return all.isValid() ? new Vector3d(all.getCenter()) : null;
     }
 
-    /**
-     * The jaw angle between {@code from} (last frame) and {@code to} (this frame) at which the jaw first touches
-     * {@code object}, so a grip stops on the surface instead of wherever the frame step happened to land.
-     * Returns {@code from} when the jaw already touched there. The jaw is left at its current angle.
-     */
     public float contactAngle(Joint jaw, SceneNode object, float from, float to) {
         float saved = jaw.getCurrentAngleRadians();
         try {
@@ -320,7 +288,6 @@ public final class GraspZone {
         }
     }
 
-    /** The visible mesh when the node has one (what the user sees touch), else its collision shape. */
     private static LocalSurface localSurface(SceneNode node) {
         Object source = geometrySource(node);
         LocalSurface cached = LOCAL_SURFACES.get(node);
@@ -367,7 +334,6 @@ public final class GraspZone {
                     for (Vector3d p : List.of(t.a(), t.b(), t.c())) { out.add(p.x); out.add(p.y); out.add(p.z); }
                 return;
             } catch (IllegalArgumentException flat) {
-                // fall through to the bounding box
             }
         }
         AABB local = shape.getLocalAABB();

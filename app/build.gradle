@@ -9,18 +9,22 @@ repositories {
 def osName = System.getProperty("os.name").toLowerCase()
 def lwjglNatives
 def imguiNatives
+def physxNatives
 
 if (osName.contains("win")) {
     lwjglNatives = "natives-windows"
     imguiNatives = "imgui-java-natives-windows"
+    physxNatives = "natives-windows"
 } else if (osName.contains("mac")) {
     def osArch = System.getProperty("os.arch").toLowerCase()
     lwjglNatives = osArch.contains("aarch64") ? "natives-macos-arm64" : "natives-macos"
     imguiNatives = "imgui-java-natives-macos"
+    physxNatives = lwjglNatives
 } else if (osName.contains("nix") || osName.contains("nux") || osName.indexOf("aix") > 0) {
     def osArch = System.getProperty("os.arch").toLowerCase()
     lwjglNatives = osArch.contains("aarch64") ? "natives-linux-arm64" : "natives-linux"
     imguiNatives = "imgui-java-natives-linux"
+    physxNatives = "natives-linux"
 }
 
 configurations.all {
@@ -55,6 +59,9 @@ dependencies {
     runtimeOnly "io.github.spair:${imguiNatives}:${libs.versions.imgui.get()}"
 
     implementation libs.gson
+
+    implementation libs.physx.jni
+    runtimeOnly "de.fabmax:physx-jni:${libs.versions.physx.get()}:$physxNatives"
 
     implementation('com.github.kurbatov:firmata4j:2.3.8') {
         exclude group: 'org.scream3r', module: 'jssc'

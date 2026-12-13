@@ -212,8 +212,6 @@ public class ObjectInteractionController {
                     initialDistance, initialDistance, List.of(), new float[0]);
         }
 
-        // The IK search samples live transforms on the simulation thread. Restore editor rotations
-        // as well as joint angles, including when a candidate or a collision check throws.
         float[] original = angles(joints);
         var rotations = joints.stream().map(j -> j.getChildNode() == null ? null
                 : new Quaternionf(j.getChildNode().getLocalRotation())).toList();
@@ -303,7 +301,6 @@ public class ObjectInteractionController {
             }
         }
         if (farthest.lengthSquared() == 0) return farthest;
-        // Keep an actual surface point. Averaging distal vertices can place a TCP
 
         return farthest;
     }
@@ -314,7 +311,6 @@ public class ObjectInteractionController {
         Vector3f tip = captureOffset(tool, requested);
         List<Vector3f> result = new ArrayList<>(); result.add(tip);
         if (requested.lengthSquared() != 0 || tool.getMeshes().isEmpty()) return result;
-        // A distal corner need not lead the jaw for every object face/orientation.
 
         for (int axis = 0; axis < 3; axis++) for (int sign : new int[]{-1,1}) {
             Vector3f support = new Vector3f(tip);
@@ -334,7 +330,6 @@ public class ObjectInteractionController {
         AABB bounds = objectBounds(object);
         if (bounds.getHalfExtents().lengthSquared() == 0)
             return toolPoint(tool, offset).distance(bounds.getCenter()) <= CAPTURE_DISTANCE;
-        // Clearance targets are planning aids, not evidence of contact. Require the
 
         boolean pointTool = tool.getMeshes().isEmpty() && tool.getCollisionShape() == null;
         float tolerance = captureTolerance(object);
@@ -409,7 +404,6 @@ public class ObjectInteractionController {
                 distance = Math.min(distance, objectDistance(world.transformPosition(new Vector3f(vertices[i], vertices[i+1], vertices[i+2])), object));
             for (int i = 0; indices != null && i + 2 < indices.length; i += 3) {
                 Vector3f[] triangle = triangle(vertices, indices, i, world);
-                // A point on a real triangle, rather than the empty space in a
 
                 Vector3f nearest = new Vector3f();
                 org.joml.Intersectionf.findClosestPointOnTriangle(triangle[0], triangle[1], triangle[2], objectCenter(object), nearest);
@@ -443,7 +437,34 @@ public class ObjectInteractionController {
         return objectDistance(near, object);
     }
 
-    public boolean isHeld(SceneNode object) { return originalParents.containsKey(object); }
+    public boolean isHeld(SceneNode object) { return originalParents.containsKey(object) || frictionGrips.containsKey(object); }
+
+    public interface ContactQuery {
+        Set<SceneNode> robotNodesTouching(SceneNode object);
+
+        float measuredAngle(Joint joint);
+    }
+
+    public void setContactQuery(ContactQuery query) {
+        if ((query == null) != (contacts == null)) {
+            frictionGrips.clear();
+            grips.clear();
+            stops.clear();
+            lastJawAngles.clear();
+        }
+        contacts = query;
+    }
+
+    public boolean usesFrictionGrip() { return contacts != null; }
+
+    public float planPoseTolerance(SceneNode object) {
+        return contacts == null ? 0.0001f : Math.max(0.0001f, captureTolerance(object));
+    }
+
+    public SceneNode holderOf(SceneNode object) {
+        FrictionGrip grip = frictionGrips.get(object);
+        return grip != null ? grip.tool : object.getParent();
+    }
 
     public record ReplayPose(SceneNode object, SceneNode parent, int index, SceneNode releaseParent,
                              Vector3f position, Quaternionf rotation, Vector3f scale) {}
@@ -488,7 +509,7 @@ public class ObjectInteractionController {
         SceneNode object = findNode(root, objectId);
         if (!isHeld(object)) throw new IllegalArgumentException("Object is not held: " + objectId);
         if (!Float.isFinite(height) || height <= 0) throw new IllegalArgumentException("Lift distance must be finite and positive.");
-        SceneNode tool = object.getParent();
+        SceneNode tool = holderOf(object);
         List<Joint> chain = new ArrayList<>();
         for (SceneNode n = tool; n != null; n = n.getParent())
             for (Joint joint : joints) if (joint.getChildNode() == n && joint.getType() == JointType.REVOLUTE) chain.add(joint);
@@ -537,7 +558,6 @@ public class ObjectInteractionController {
             point.setComponent(axis, center.get(axis) + sign * (half.get(axis) + captureTolerance(object) * .9f));
             targets.add(point);
         }
-        // Face centers can place the wrist inside a wide object. Sample near
 
         for (int axis = 0; axis < 3; axis++) for (int sign : new int[]{1,-1})
         for (int tangent = 0; tangent < 3; tangent++) if (tangent != axis)
@@ -671,7 +691,7 @@ public class ObjectInteractionController {
                 return "Grasp cancelled: another motion replaced the approach.";
             }
         }
-        if (!objectPoseAtPlan.equals(pendingObject.getWorldTransform(), 0.0001f)) {
+        if (!objectPoseAtPlan.equals(pendingObject.getWorldTransform(), planPoseTolerance(pendingObject))) {
             cancelPending();
             return "Grasp cancelled: object moved; request a new approach.";
         }
@@ -712,13 +732,19 @@ public class ObjectInteractionController {
             cancelPending();
             return "Pending grasp cancelled for " + objectId;
         }
+        FrictionGrip friction = frictionGrips.remove(object);
+        if (friction != null) {
+            if (friction.jaw.getMotor() != null) friction.jaw.getMotor().setTargetAngleRadians(friction.openAngle);
+            return "Opening jaw " + friction.jaw.getId() + " to release " + objectId + "; it falls under gravity.";
+        }
         if (!originalParents.containsKey(object)) throw new IllegalArgumentException("Object is not held: " + objectId);
         SceneNode parent = originalParents.get(object);
         if (!reparentChecked(object, isAncestor(root, parent) ? parent : root, () -> true)) {
             throw new IllegalArgumentException("Release would distort geometry; use uniform parent scaling.");
         }
         originalParents.remove(object);
-        return "Released " + objectId + " at its current world pose; gravity is not simulated.";
+        return contacts == null ? "Released " + objectId + " at its current world pose; gravity is not simulated."
+                : "Released " + objectId + "; it falls under gravity.";
     }
 
 
@@ -785,13 +811,13 @@ public class ObjectInteractionController {
 
     private static final float RELEASE_OPENING = (float) Math.toRadians(3);
     private record Grip(SceneNode object, Joint jaw, float angle, float closingSign) {}
-    /** A jaw resting on an object's surface. It cannot close through it; it grips only once the object is squeezed. */
     private record Stop(SceneNode object, float angle, float closingSign) {}
     private final Map<Joint, Float> lastJawAngles = new IdentityHashMap<>();
     private final Map<SceneNode, Grip> grips = new IdentityHashMap<>();
     private final Map<Joint, Stop> stops = new IdentityHashMap<>();
 
     public List<String> updateGripping(SceneNode root, List<Joint> joints) {
+        if (contacts != null) return updateFrictionGripping(root, joints);
         List<String> events = new ArrayList<>();
         grips.keySet().removeIf(object -> !originalParents.containsKey(object) || !isAncestor(root, object));
         stops.values().removeIf(stop -> !isAncestor(root, stop.object));
@@ -803,7 +829,6 @@ public class ObjectInteractionController {
                 if (grip != null) {
                     float opened = (grip.angle - angle) * grip.closingSign;
                     if (opened < 0) {
-                        // Keep the jaw on the object's surface instead of closing through it.
                         holdJaw(jaw, grip.angle);
                         lastJawAngles.put(jaw, grip.angle);
                     } else if (opened > RELEASE_OPENING) {
@@ -831,12 +856,10 @@ public class ObjectInteractionController {
                     if ((originalParents.containsKey(object) && !heldHere) || !zone.contains(object)
                             || !zone.jawTouches(jaw, object)) continue;
                     float closingSign = Math.signum(angle - last);
-                    // Stop on the surface, not wherever this frame's step landed inside the object.
                     angle = zone.contactAngle(jaw, object, last, angle);
                     holdJaw(jaw, angle);
                     lastJawAngles.put(jaw, angle);
                     if (heldHere || !zone.squeezes(jaw, object)) {
-                        // One-sided contact (for example a jaw tip brushing the object) blocks the jaw but lifts nothing.
                         stops.put(jaw, new Stop(object, angle, closingSign));
                         break;
                     }
@@ -858,8 +881,86 @@ public class ObjectInteractionController {
     }
 
     public SceneNode grippedBy(Joint jaw) {
+        for (FrictionGrip grip : frictionGrips.values()) if (grip.jaw == jaw) return grip.object;
         Grip grip = gripOf(jaw);
         return grip == null ? null : grip.object;
+    }
+
+    private static final int SLIP_FRAMES = 12;
+    private static final float SQUEEZE_MARGIN = (float) Math.toRadians(0.5);
+
+    private static final class FrictionGrip {
+        final SceneNode object, tool;
+        final Joint jaw;
+        final float closingSign, openAngle;
+        float angle;
+        int lostFrames;
+
+        FrictionGrip(SceneNode object, SceneNode tool, Joint jaw, float angle, float closingSign, float openAngle) {
+            this.object = object;
+            this.tool = tool;
+            this.jaw = jaw;
+            this.angle = angle;
+            this.closingSign = closingSign;
+            this.openAngle = openAngle;
+        }
+    }
+
+    private final Map<SceneNode, FrictionGrip> frictionGrips = new IdentityHashMap<>();
+    private ContactQuery contacts;
+
+    private List<String> updateFrictionGripping(SceneNode root, List<Joint> joints) {
+        List<String> events = new ArrayList<>();
+        frictionGrips.keySet().removeIf(object -> !isAncestor(root, object));
+        for (rsim2.collision.GraspZone zone : rsim2.collision.GraspZone.find(root, joints)) {
+            for (Joint jaw : zone.getJaws()) {
+                float angle = contacts.measuredAngle(jaw);
+                if (!Float.isFinite(angle)) continue;
+                lastJawAngles.put(jaw, angle);
+                float closingSign = Math.signum(zone.closedAngle(jaw) - zone.openAngle(jaw));
+                if (closingSign == 0) continue;
+                FrictionGrip grip = null;
+                for (FrictionGrip g : frictionGrips.values()) if (g.jaw == jaw) grip = g;
+                if (grip != null) {
+                    float opened = (grip.angle - angle) * closingSign;
+                    if (opened > RELEASE_OPENING) {
+                        frictionGrips.remove(grip.object);
+                        events.add("Released " + grip.object.getId() + " (jaw " + jaw.getId() + " opened); it falls under gravity.");
+                    } else if (!squeezedBy(zone, jaw, grip.object)) {
+                        if (++grip.lostFrames > SLIP_FRAMES) {
+                            frictionGrips.remove(grip.object);
+                            events.add(grip.object.getId() + " slipped out of " + zone.getTool().getId() + " (jaw " + jaw.getId() + ").");
+                        }
+                    } else {
+                        grip.lostFrames = 0;
+                        if (opened < 0) grip.angle = angle;
+                    }
+                    continue;
+                }
+                MotorController motor = jaw.getMotor();
+                boolean pressing = motor != null && (motor.getTargetAngleRadians() - angle) * closingSign > SQUEEZE_MARGIN;
+                if (!pressing) continue;
+                for (SceneNode object : objects(root)) {
+                    if (isHeld(object) || !squeezedBy(zone, jaw, object)) continue;
+                    frictionGrips.put(object, new FrictionGrip(object, zone.getTool(), jaw, angle, closingSign, zone.openAngle(jaw)));
+                    events.add(String.format(Locale.ROOT,
+                            "Gripped %s with %s (jaw %s stopped at %.1f degrees, held by friction). Open the jaw to release it.",
+                            object.getId(), zone.getTool().getId(), jaw.getId(), Math.toDegrees(angle)));
+                    break;
+                }
+            }
+        }
+        return events;
+    }
+
+    private boolean squeezedBy(rsim2.collision.GraspZone zone, Joint jaw, SceneNode object) {
+        SceneNode jawRoot = jaw.getChildNode();
+        boolean jawTouch = false, otherTouch = false;
+        for (SceneNode node : contacts.robotNodesTouching(object)) {
+            if (isAncestor(jawRoot, node)) jawTouch = true;
+            else if (zone.isGripperPart(node)) otherTouch = true;
+        }
+        return jawTouch && otherTouch;
     }
 
     private Grip gripOf(Joint jaw) {
@@ -888,6 +989,8 @@ public class ObjectInteractionController {
 
     public String state(SceneNode object) {
         if (object == pendingObject) return "approaching with " + pendingTool.getId();
+        FrictionGrip grip = frictionGrips.get(object);
+        if (grip != null) return "held by " + grip.tool.getId() + " (friction)";
         return originalParents.containsKey(object) ? "held by " + object.getParent().getId() : "free";
     }
 }

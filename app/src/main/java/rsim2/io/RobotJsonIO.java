@@ -328,8 +328,6 @@ public class RobotJsonIO {
             }
         }
 
-        // A saved editor "world" has no joint to the robot base. Returning an arbitrary
-
         List<SceneNode> roots = new ArrayList<>();
         for (LinkDTO link : def.links) {
             SceneNode node = result.nodesById.get(link.id);

@@ -13,6 +13,10 @@ public final class MotionCollisionState {
     private float[] accepted = new float[0];
     private boolean initialized;
 
+    public void setPhysicsActive(boolean active) {
+        guard.setEnvironmentContacts(!active);
+    }
+
     public void beginStep(SceneNode root, List<Joint> joints) {
         List<Joint> current = joints == null ? List.of() : joints;
         boolean changed = !initialized || sceneRoot != root || sceneJoints.size() != current.size();

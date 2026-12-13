@@ -11,7 +11,6 @@ import java.util.List;
 public class SceneNode {
     private String id;
     private Vector3f tcpOffset;
-    // Meaningful on the scene root. Older projects can have an unspecified scale.
     private Float metersPerSceneUnit;
 
     public Float getMetersPerSceneUnit() { return metersPerSceneUnit; }
@@ -268,6 +267,15 @@ public class SceneNode {
 
     private boolean robotPart = true;
     private boolean robotContactAllowed;
+    private boolean physicsStatic;
+
+    public boolean isPhysicsStatic() {
+        return physicsStatic;
+    }
+
+    public void setPhysicsStatic(boolean physicsStatic) {
+        this.physicsStatic = physicsStatic;
+    }
 
     public boolean isRobotContactAllowed() {
         return robotContactAllowed;
@@ -277,7 +285,6 @@ public class SceneNode {
         robotContactAllowed = allowed;
     }
 
-    /** Outermost environment object containing this node, including when attached to a tool. */
     public SceneNode getEnvironmentObject() {
         SceneNode object = null;
         for (SceneNode node = this; node != null; node = node.parent) {

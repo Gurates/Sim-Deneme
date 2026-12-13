@@ -10,7 +10,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Closest witnesses on world-space triangles; solid overlap is assessed only for closed surfaces. */
 public final class SurfaceProximity {
     private SurfaceProximity() {}
 
@@ -35,7 +34,6 @@ public final class SurfaceProximity {
         }
     }
 
-    /** Reconstruct the boundary of a convex support-point cloud without inventing mesh connectivity. */
     public static List<Triangle> convexHull(List<Vector3d> points, Runnable checkActive) {
         if (points.size() < 4) throw new IllegalArgumentException("A solid convex collider needs four noncoplanar points.");
         Vector3d a = points.get(0);
@@ -51,7 +49,6 @@ public final class SurfaceProximity {
         Vector3d inside = new Vector3d(a).add(b).add(c).add(d).div(4);
         List<Triangle> hull = new ArrayList<>(List.of(outward(a,b,c,inside), outward(a,b,d,inside),
                 outward(a,c,d,inside), outward(b,c,d,inside)));
-        // Each edge shared by two visible faces cancels, leaving the horizon around the new point.
         for (Vector3d p : points) {
             checkActive.run();
             Map<Edge, Integer> edges = new java.util.LinkedHashMap<>();
@@ -83,7 +80,6 @@ public final class SurfaceProximity {
         public Surface(List<Triangle> triangles, Runnable checkActive) {
             faces = triangles.stream().filter(t -> t.normal.isFinite()).toArray(Triangle[]::new);
             if (faces.length == 0) throw new IllegalArgumentException("Surface has no nondegenerate triangles.");
-            // Welding by position also handles STL files with independent vertices per facet.
             Map<Edge, Integer> edges = new HashMap<>();
             for (int n = 0; n < faces.length; n++) {
                 if ((n & 255) == 0) checkActive.run();
@@ -95,7 +91,6 @@ public final class SurfaceProximity {
         }
         public boolean closed() { return closed; }
 
-        /** Diagonal of the surface's bounding box. */
         public double size() { return root.size(); }
 
         List<Triangle> triangles() { return java.util.Collections.unmodifiableList(Arrays.asList(faces)); }
@@ -134,13 +129,6 @@ public final class SurfaceProximity {
         return measure(jaw, object, -1, checkActive);
     }
 
-    /**
-     * Like {@link #measure(Surface, Surface, Runnable)}, but stops at the first witness pair within
-     * {@code touchDistance}: the answer to "do they touch" without ranking every tied pair of flat faces resting on
-     * each other. Such a result has state "contact" and a witness that is near, not necessarily nearest. When they
-     * do not touch, pairs farther apart than {@code touchDistance} are skipped, so the reported distance only says
-     * it exceeds {@code touchDistance}.
-     */
     public static Measurement measure(Surface jaw, Surface object, double touchDistance, Runnable checkActive) {
         Search search = new Search(jaw, object, checkActive);
         search.stopSquared = touchDistance >= 0 ? touchDistance * touchDistance : -1;
@@ -178,7 +166,6 @@ public final class SurfaceProximity {
             centerDirection = object.root.min.add(object.root.max, new Vector3d()).sub(jaw.root.min).sub(jaw.root.max);
             if (centerDirection.lengthSquared() > 0) centerDirection.normalize();
         }
-        /** Pairs farther apart than this cannot change the answer: the best so far, or the touch distance. */
         double limit() { return stopSquared >= 0 ? Math.min(best, stopSquared) : best; }
         void visit(Branch a, Branch b) {
             if ((crossing && best == 0) || best <= stopSquared || a.distanceSquared(b) > limit()) return;
@@ -200,7 +187,6 @@ public final class SurfaceProximity {
                 }
             }
         }
-        /** True when all of {@code t} lies farther than the limit on one side of {@code plane}'s plane. */
         boolean beyondPlane(Triangle t, Triangle plane) {
             double l = limit();
             if (l == Double.POSITIVE_INFINITY) return false;
@@ -235,8 +221,6 @@ public final class SurfaceProximity {
         void consider(Triangle source, Triangle target, boolean reversed, Vector3d p, Vector3d q) {
             double distance = p.distanceSquared(q);
             if (distance > best) return;
-            // Edge/corner witnesses can belong to several faces. Prefer the opposing faces
-            // along the separation direction when they give the same minimum distance.
             Vector3d direction = distance > eps*eps ? q.sub(p,new Vector3d()).normalize() : centerDirection;
             double score = Math.abs(direction.dot(source.normal)) + Math.abs(direction.dot(target.normal));
             if (distance == best && score <= alignment) return;
@@ -261,7 +245,6 @@ public final class SurfaceProximity {
         return true;
     }
 
-    // Segment/segment witnesses, with a relative parallelism test for millimetre-sized edges.
     private static void closestEdges(Vector3d p, Vector3d q, Vector3d a, Vector3d b, Vector3d x, Vector3d y) {
         double ux=q.x-p.x, uy=q.y-p.y, uz=q.z-p.z, vx=b.x-a.x, vy=b.y-a.y, vz=b.z-a.z;
         double wx=p.x-a.x, wy=p.y-a.y, wz=p.z-a.z;
@@ -276,14 +259,11 @@ public final class SurfaceProximity {
         a.lerp(b,t,y);
     }
 
-    // Surface intersections alone miss nested solids and coincident faces. Check strict
-    // interior with ray parity; boundary points themselves do not establish penetration.
     private static boolean insideAny(Surface source, Surface solid, double eps, Runnable check) {
         if (!solid.closed) return false;
         return insideAny(source, source.root, solid, eps, check);
     }
 
-    // Only faces near the solid's bounds can have points (or probes, 4*eps off the face) inside it.
     private static boolean insideAny(Surface source, Branch branch, Surface solid, double eps, Runnable check) {
         Branch box = solid.root;
         for (int i = 0; i < 3; i++) {

@@ -12,6 +12,7 @@ import rsim2.collision.CollisionWorld;
 import rsim2.collision.ContactPair;
 import rsim2.core.Engine;
 import rsim2.editor.SelectionManager;
+import rsim2.physics.PhysicsWorld;
 import rsim2.scene.Joint;
 import rsim2.scene.ObjectInteractionController;
 import rsim2.scene.SceneNode;
@@ -56,6 +57,68 @@ public class CollisionPanel {
 
     public void setJoints(List<Joint> joints) {
         this.joints = joints != null ? joints : new ArrayList<>();
+    }
+
+    private void renderPhysicsSection() {
+        if (engine == null || !ImGui.collapsingHeader("Physics (PhysX)")) return;
+        PhysicsWorld physics = engine.getPhysicsWorld();
+        if (!PhysicsWorld.isAvailable()) {
+            ImGui.textColored(0.9f, 0.4f, 0.4f, 1f, "PhysX native library could not be loaded.");
+            Throwable error = rsim2.physics.PhysX.getLoadError();
+            if (error != null) ImGui.textWrapped(error.toString());
+            return;
+        }
+        boolean enabled = physics.isEnabled();
+        if (ImGui.checkbox("Enable Physics", enabled)) physics.setEnabled(!enabled);
+        if (ImGui.isItemHovered()) ImGui.setTooltip("Joints follow torque-limited drives; scene objects fall, slide and get pushed.");
+        if (physics.isRunning()) {
+            ImGui.textDisabled(String.format("%d objects, %d driven joints, %d substeps, %.2f ms",
+                    physics.getBodyCount(), physics.getRobotJointCount(), physics.getLastSubsteps(), physics.getLastStepMillis()));
+            var contacts = physics.getContacts();
+            if (!contacts.isEmpty() && ImGui.treeNode("Physical Contacts (" + contacts.size() + ")")) {
+                for (var contact : contacts) ImGui.bulletText(contact.a().getId() + " - " + contact.b().getId());
+                ImGui.treePop();
+            }
+            ImGui.textDisabled("Robot-object contact is simulated; only self and ground collisions block motion.");
+        }
+
+        boolean robotGravity = physics.isRobotGravity();
+        if (ImGui.checkbox("Gravity on Robot Links", robotGravity)) physics.setRobotGravity(!robotGravity);
+        if (ImGui.isItemHovered()) ImGui.setTooltip("Off: servos are assumed to fully hold the arm's own weight.");
+
+        float[] friction = {physics.getStaticFriction(), physics.getDynamicFriction()};
+        ImGui.setNextItemWidth(160f);
+        if (ImGui.dragFloat2("Friction (static/dyn)", friction, 0.01f, 0f, 2f, "%.2f")) physics.setFriction(friction[0], friction[1]);
+
+        float[] density = {physics.getObjectDensity()};
+        ImGui.setNextItemWidth(160f);
+        if (ImGui.dragFloat("Object Density kg/m3", density, 10f, 10f, 20000f, "%.0f")) physics.setObjectDensity(density[0]);
+
+        float[] gains = {physics.getDriveStiffness(), physics.getDriveDamping()};
+        ImGui.setNextItemWidth(160f);
+        if (ImGui.dragFloat2("Drive Stiffness/Damping", gains, 5f, 1f, 100000f, "%.0f")) physics.setDriveGains(gains[0], gains[1]);
+        if (ImGui.isItemHovered()) ImGui.setTooltip("Acceleration drive (1/s² and 1/s): the same response for any link mass.");
+
+        float[] torque = {physics.getJointTorqueFactor(), physics.getJawTorqueFactor()};
+        ImGui.setNextItemWidth(160f);
+        if (ImGui.dragFloat2("Torque Joint/Jaw (x arm weight)", torque, 0.005f, 0.001f, 20f, "%.3f")) physics.setTorqueFactors(torque[0], torque[1]);
+        if (ImGui.isItemHovered()) ImGui.setTooltip("Multiples of the torque needed to hold the whole arm straight out against gravity.");
+        if (physics.getArmWeightTorque() > 0) {
+            ImGui.textDisabled(String.format("= %.2f / %.2f N·m", physics.getArmWeightTorque() * torque[0], physics.getArmWeightTorque() * torque[1]));
+        }
+
+        List<SceneNode> objects = ObjectInteractionController.objects(rootNode);
+        if (!objects.isEmpty() && ImGui.treeNode("Static Objects")) {
+            for (int i = 0; i < objects.size(); i++) {
+                SceneNode object = objects.get(i);
+                ImGui.pushID("static" + i);
+                boolean pinned = object.isPhysicsStatic();
+                if (ImGui.checkbox(object.getId(), pinned)) object.setPhysicsStatic(!pinned);
+                if (ImGui.isItemHovered()) ImGui.setTooltip("Pinned in place (tables, fixtures); still movable with the gizmo.");
+                ImGui.popID();
+            }
+            ImGui.treePop();
+        }
     }
 
     public boolean isVisible() {
@@ -131,6 +194,8 @@ public class CollisionPanel {
                     ImGui.popID();
                 }
             }
+
+            renderPhysicsSection();
 
             if (ImGui.checkbox("Show 3D Bounding Boxes (Wireframe)", debugWireframes)) {
                 collisionWorld.setDebugWireframesEnabled(debugWireframes.get());

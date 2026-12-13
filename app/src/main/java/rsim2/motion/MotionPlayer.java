@@ -62,7 +62,6 @@ public class MotionPlayer {
         isPlaying = true;
     }
 
-    /** Preview the joint keyframes of an interrupted interaction without replaying its events. */
     public void playIncompletePreview() {
         if (!hasSequence() || !sequence.isIncomplete()) {
             throw new IllegalArgumentException("No incomplete motion is loaded.");
@@ -116,7 +115,6 @@ public class MotionPlayer {
         applyCurrentFrame(joints);
     }
 
-    /** Discard excess wall time after a slow render frame so the next pose remains visible. */
     public void updateFromRenderFrame(float elapsedSeconds, List<Joint> joints) {
         update(Math.min(elapsedSeconds, MAX_RENDER_STEP_SECONDS), joints);
     }
@@ -169,15 +167,10 @@ public class MotionPlayer {
         interactionStart.computeIfAbsent(object, interactions::replayPose);
     }
 
-    /**
-     * True when replaying this motion from the start must first put scene objects back where they were when it was
-     * recorded, for example because the robot gripped and carried them with its jaws.
-     */
     public boolean restoresObjectsOnReplay() {
         return hasSequence() && !sequence.isIncomplete() && (!sequence.getEvents().isEmpty() || !interactionStart.isEmpty());
     }
 
-    /** Jump straight to the first frame, as a rewind before a replay. The caller resets its collision baseline. */
     public void rewindToStart(List<Joint> joints) {
         bindJoints(joints);
         currentTime = 0.0f;
@@ -211,6 +204,20 @@ public class MotionPlayer {
             nextEvent++;
         }
         if (currentTime >= sequence.getDurationSeconds()) replayingEvents = false;
+    }
+
+    public Map<Joint, Float> startAngles(List<Joint> joints) {
+        Map<Joint, Float> angles = new java.util.IdentityHashMap<>();
+        if (sequence == null || joints == null) return angles;
+        Map<String, Float> sampled = new HashMap<>();
+        sequence.sample(0f, sampled);
+        for (Map.Entry<String, Float> entry : sampled.entrySet()) {
+            Joint j = findJoint(joints, entry.getKey());
+            if (j == null) continue;
+            float rad = (float) Math.toRadians(entry.getValue());
+            angles.put(j, Math.max(j.getMinLimit(), Math.min(j.getMaxLimit(), rad)));
+        }
+        return angles;
     }
 
     private void applyCurrentFrame(List<Joint> joints) {

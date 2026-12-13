@@ -85,6 +85,7 @@ public class Engine {
     private CollisionPanel collisionPanel;
     private CollisionWorld collisionWorld;
     private MotionPlayer motionPlayer;
+    private final rsim2.physics.PhysicsWorld physicsWorld = new rsim2.physics.PhysicsWorld();
     private final rsim2.mcp.McpBridge mcpBridge = new rsim2.mcp.McpBridge();
     private final rsim2.mcp.McpRobotController mcpRobot = new rsim2.mcp.McpRobotController();
 
@@ -102,6 +103,11 @@ public class Engine {
     private String lastAutoSaveMessage = "";
 
     private int fpsLimit = 60;
+    private boolean imguiItemActive;
+    private Map<Joint, Float> replayLeadIn;
+    private float replayLeadInTime;
+    private static final float LEAD_IN_TOLERANCE = (float) Math.toRadians(0.5);
+    private static final float LEAD_IN_TIMEOUT = 15f;
 
     public void run() {
         System.out.println("Starting Engine...");
@@ -418,7 +424,6 @@ public class Engine {
             }
         }
         for (Joint joint : joints) {
-            // The load-time motor target already accounts for models whose limits exclude zero.
             var motor = joint.getMotor();
             if (motor != null) loadedJointAngles.put(joint, motor.getTargetAngleRadians());
         }
@@ -433,6 +438,7 @@ public class Engine {
 
     public boolean resetRobotPose() {
         if (robotPoseResetBlockReason() != null) return false;
+        replayLeadIn = null;
         if (aiPanel != null) aiPanel.onExternalControl();
         if (motionPlayer != null) {
             motionPlayer.bindJoints(joints);
@@ -459,6 +465,7 @@ public class Engine {
         }
         motionCollisionState = new MotionCollisionState();
         motionCollisionState.beginStep(rootNode, joints);
+        physicsWorld.requestSnap();
         return true;
     }
 
@@ -490,7 +497,12 @@ public class Engine {
         return "Play / Pause Motion";
     }
 
+    public boolean isMovingToMotionStart() {
+        return replayLeadIn != null;
+    }
+
     public void pauseMotion() {
+        replayLeadIn = null;
         if (motionPlayer == null || mcpRobot.pauseTask(motionPlayer, joints)) return;
         motionPlayer.bindJoints(joints);
         motionPlayer.pause();
@@ -510,15 +522,48 @@ public class Engine {
         }
         if (motionPlayer.restoresObjectsOnReplay()) {
             boolean fromStart = motionPlayer.startsNewPlayback();
+            if (fromStart && physicsWorld.isEnabled() && physicsWorld.isRunning()) {
+                replayLeadIn = motionPlayer.startAngles(joints);
+                replayLeadInTime = 0f;
+                for (Map.Entry<Joint, Float> entry : replayLeadIn.entrySet()) {
+                    if (entry.getKey().getMotor() != null) entry.getKey().getMotor().setTargetAngleRadians(entry.getValue());
+                }
+                return;
+            }
             motionPlayer.playInteraction(rootNode, aiPanel.getObjectInteractions());
             if (fromStart) {
                 motionPlayer.rewindToStart(joints);
+                physicsWorld.requestSnap();
                 motionCollisionState = new MotionCollisionState();
                 motionCollisionState.beginStep(rootNode, joints);
             }
             return;
         }
         motionPlayer.play();
+    }
+
+    private void updateReplayLeadIn(float deltaTime) {
+        if (motionPlayer.isPlaying() || mcpRobot.hasActiveTask() || !canReplayInteractions()) {
+            replayLeadIn = null;
+            return;
+        }
+        replayLeadInTime += deltaTime;
+        boolean arrived = true;
+        for (Map.Entry<Joint, Float> entry : replayLeadIn.entrySet()) {
+            if (Math.abs(entry.getKey().getCurrentAngleRadians() - entry.getValue()) > LEAD_IN_TOLERANCE) arrived = false;
+        }
+        if (!arrived && replayLeadInTime < LEAD_IN_TIMEOUT) return;
+        replayLeadIn = null;
+        try {
+            motionPlayer.playInteraction(rootNode, aiPanel.getObjectInteractions());
+        } catch (IllegalArgumentException error) {
+            aiPanel.reportMotionStatus("Playback stopped: " + error.getMessage(), true);
+            return;
+        }
+        motionPlayer.rewindToStart(joints);
+        physicsWorld.requestSnap();
+        motionCollisionState = new MotionCollisionState();
+        motionCollisionState.beginStep(rootNode, joints);
     }
 
     private boolean canReplayInteractions() {
@@ -532,6 +577,10 @@ public class Engine {
 
     public CollisionWorld getCollisionWorld() {
         return collisionWorld;
+    }
+
+    public rsim2.physics.PhysicsWorld getPhysicsWorld() {
+        return physicsWorld;
     }
 
     public CollisionPanel getCollisionPanel() {
@@ -621,6 +670,13 @@ public class Engine {
 
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
+            boolean physicsActive = physicsWorld.isEnabled() && rsim2.physics.PhysicsWorld.isAvailable();
+            motionCollisionState.setPhysicsActive(physicsActive);
+            if (collisionWorld != null) collisionWorld.setEnvironmentHandledByPhysics(physicsActive);
+            if (aiPanel != null) {
+                aiPanel.getObjectInteractions().setContactQuery(physicsActive && physicsWorld.isRunning() ? physicsWorld : null);
+            }
+            if (physicsActive) physicsWorld.beginFrame();
             motionCollisionState.beginStep(rootNode, joints);
             if (aiPanel != null) {
                 aiPanel.update(deltaTime);
@@ -639,6 +695,7 @@ public class Engine {
                         if (aiPanel != null) aiPanel.onExternalControl();
                     }));
 
+            if (replayLeadIn != null) updateReplayLeadIn(deltaTime);
             if ((motionPlayer.isReplayingEvents() || motionPlayer.isPreviewingIncompleteMotion())
                     && !canReplayInteractions()) motionPlayer.cancelReplay();
             if (motionPlayer.isPlaying()) {
@@ -675,11 +732,15 @@ public class Engine {
             if (collisionWorld != null) {
                 collisionWorld.update(rootNode, joints);
             }
-            // Check the current frame's collision state before publishing the validated pose.
             var bridge = rsim2.bridge.BridgeManager.getInstance();
             bridge.getSafetyFilter().setCollisionStopActive(collisionWorld != null && collisionPanel != null
                     && collisionPanel.isStopOnCollision() && collisionWorld.getLastResult().hasCollision());
             bridge.streamCurrentJointStates(joints, motionPlayer != null ? motionPlayer.getCurrentTime() : 0.0f);
+            SceneNode editing = selectionManager != null ? selectionManager.getSelected() : null;
+            boolean editingNow = (translateGizmo != null && translateGizmo.isDragging()) || imguiItemActive;
+            physicsWorld.setFrozen(editing != null && !editing.isRobotPart() && editingNow ? editing : null);
+            physicsWorld.update(rootNode, joints, deltaTime,
+                    collisionWorld != null ? collisionWorld.getFilter().getGroundHeight() : 0f);
 
             SceneNode gizmoTarget = (selectionManager != null) ? selectionManager.getSelected() : null;
             if (gizmoTarget != null && gizmoTarget.getParent() == null) {
@@ -795,6 +856,11 @@ public class Engine {
                 collisionPanel.render();
             }
 
+            try {
+                imguiItemActive = ImGui.isAnyItemActive();
+            } catch (Throwable ignored) {
+                imguiItemActive = false;
+            }
             imguiLayer.render();
 
             glfwSwapBuffers(window);
@@ -835,6 +901,7 @@ public class Engine {
 
     private void cleanup() {
         mcpBridge.close();
+        physicsWorld.dispose();
         imguiLayer.dispose();
 
         glfwFreeCallbacks(window);

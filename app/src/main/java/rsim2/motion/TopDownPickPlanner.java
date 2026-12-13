@@ -9,11 +9,6 @@ import java.util.*;
 
 
 public final class TopDownPickPlanner {
-    /**
-     * One step of a Cartesian path. {@code position} may be null to keep the TCP where it is. {@code jointTargets}
-     * (radians) moves joints outside the arm chain, such as gripper jaws, during the same step, so closing or opening
-     * the gripper is part of one continuous trajectory.
-     */
     public record TcpWaypoint(Vector3f position, Vector3f direction, Map<Joint, Float> jointTargets) {
         public TcpWaypoint(Vector3f position, Vector3f direction) { this(position, direction, Map.of()); }
         public TcpWaypoint {
@@ -144,7 +139,6 @@ public final class TopDownPickPlanner {
             for (int i = 1; i <= 16; i++) waypoint(root, joints, chain, tool, offset, axis,
                     new Vector3f(hover).lerp(contact, i / 16f), down);
             float capture = time;
-            // Verify capture and held-object clearance during planning, then roll everything back.
             ObjectInteractionController verification = new ObjectInteractionController();
             verification.captureAtContact(root, joints, object, tool, offset);
             for (int i = 1; i <= 16; i++) waypoint(root, joints, chain, tool, offset, axis,

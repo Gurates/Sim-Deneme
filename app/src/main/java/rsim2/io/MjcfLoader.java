@@ -440,7 +440,6 @@ public class MjcfLoader {
                             }
                             m.setSourcePath(path);
                             compoundShape.addShape(new ConvexMeshShape(m.getVertices()), geomLocalTransform);
-                            // Each geom has its own frame; body transforms alone cannot assemble it.
                             if (visible) bodyMeshes.add(Mesh.createTransformed(m, geomLocalTransform));
                             else m.cleanup();
                         }

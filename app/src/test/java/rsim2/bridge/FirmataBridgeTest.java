@@ -248,7 +248,6 @@ class FirmataBridgeTest {
             expectMessage(i2cWrite(address, data));
         }
 
-        /** Keeps streaming until the target command arrives; rate limiting may send intermediate positions first. */
         private void awaitMessage(Runnable stream, int... message) throws InterruptedException {
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
             while (System.nanoTime() < deadline) {

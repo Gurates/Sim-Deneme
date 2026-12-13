@@ -122,7 +122,6 @@ class GraspZoneTest {
         }
     }
 
-    /** An L-shaped jaw: a finger along x and a hook hanging down at its tip. Its bounding box is mostly empty. */
     void makeMovingJawCurved() {
         rsim2.collision.CompoundShape hooked = new rsim2.collision.CompoundShape();
         hooked.addShape(new BoxShape(0, -.02f, -.05f, .3f, .02f, .05f));
@@ -135,7 +134,6 @@ class GraspZoneTest {
         makeMovingJawCurved();
         jaw.setAngle(0);
         GraspZone zone = GraspZone.find(root, joints).get(0);
-        // Jaw frame origin is at world (1.05, 1.12). This cube sits in the L's empty corner.
         SceneNode cube = link("cube", root, 1.15f, .97f, new BoxShape(-.02f, -.02f, -.02f, .02f, .02f, .02f));
         cube.setRobotPart(false);
         assertFalse(zone.jawTouches(jaw, cube), "Inside the jaw's bounding box but clear of its surface");
@@ -163,7 +161,7 @@ class GraspZoneTest {
     }
 
     @Test void jawTouchingFromOneSideStopsButDoesNotLift() {
-        box.getLocalPosition().set(1.2f, 1.03f, 0); // clear of the fixed jaw: nothing opposes the moving jaw
+        box.getLocalPosition().set(1.2f, 1.03f, 0);
         jaw.setAngle(.3f);
         interactions.updateGripping(root, joints);
         for (int frame = 1; frame <= 90; frame++) {
@@ -177,7 +175,7 @@ class GraspZoneTest {
         assertTrue(stopped > -.6f, "The jaw stopped on the box instead of closing through it");
         assertTrue(zone.jawTouches(jaw, box));
 
-        jaw.setAngle(stopped + .1f); // opening frees the jaw
+        jaw.setAngle(stopped + .1f);
         interactions.updateGripping(root, joints);
         jaw.setAngle(stopped + .2f);
         interactions.updateGripping(root, joints);

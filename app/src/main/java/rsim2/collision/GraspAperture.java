@@ -45,7 +45,6 @@ public final class GraspAperture {
         Span fixedHits = lineHits(fixed, section, checkActive);
         Span movingHits = lineHits(moving, section, checkActive);
         if (fixedHits.low == null || movingHits.low == null) return Optional.empty();
-        // Orient the reported axis from fixed to moving, whichever sign the caller used.
         boolean reversed = fixedHits.low.position + fixedHits.high.position > movingHits.low.position + movingHits.high.position;
         Hit left = reversed ? fixedHits.low : fixedHits.high;
         Hit right = reversed ? movingHits.high : movingHits.low;
@@ -56,7 +55,6 @@ public final class GraspAperture {
         double gap = reversed ? left.position - right.position : right.position - left.position;
         if (Math.abs(gap) <= tolerance) gap = 0;
 
-        // The target's whole projected extent at its current orientation, including children.
         Vector3d center = a.lerp(b, 0.5, new Vector3d());
         double min = Double.POSITIVE_INFINITY, max = Double.NEGATIVE_INFINITY;
         Vector3d relative = new Vector3d();
@@ -78,7 +76,6 @@ public final class GraspAperture {
         Pad a = summarizePad(fixed, checkActive), b = summarizePad(moving, checkActive);
         Vector3d midpoint = a.center.lerp(b.center, 0.5, new Vector3d());
         Vector3d direction = b.center.sub(a.center, new Vector3d());
-        // Explicit flat pads have a known normal even when they touch and their centers coincide.
         if (a.parallelNormal != null && b.parallelNormal != null
                 && Math.abs(a.parallelNormal.dot(b.parallelNormal)) >= 1 - 1e-12)
             return new Section(midpoint, a.parallelNormal);
@@ -88,8 +85,6 @@ public final class GraspAperture {
         Hit left = lineHits(fixed, seed, checkActive).high;
         Hit right = lineHits(moving, seed, checkActive).low;
         if (left == null || right == null) return null;
-        // At this depth take the bisector of the two intersected faces. Each normal was
-        // oriented along the seed, so opposite mesh winding cannot cancel the directions.
         return new Section(midpoint, new Vector3d(left.normal).add(right.normal));
     }
 

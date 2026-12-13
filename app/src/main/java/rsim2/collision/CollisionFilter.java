@@ -117,7 +117,6 @@ public class CollisionFilter {
         return true;
     }
 
-    // A null owner represents robot geometry. Object-to-object collisions still apply.
     static boolean allowsRobotContact(SceneNode objectA, SceneNode objectB) {
         if (objectA == null) return objectB != null && objectB.isRobotContactAllowed();
         return objectB == null && objectA.isRobotContactAllowed();

@@ -34,10 +34,8 @@ public class FirmataBridge implements RobotBridge {
     public static final int BAUD_RATE = JSerialCommTransport.BAUD_RATE;
 
     static final long PCA9685_PROBE_TIMEOUT_MS = 500;
-    // StandardFirmata forwards I2C writes through the 32-byte Wire buffer: register + 7 channels * 4 bytes.
     private static final int PCA9685_CHANNELS_PER_WRITE = 7;
 
-    /** Output address 0 is a board pin; anything else is the PCA9685 I2C address. */
     private record Target(int address, int pin) {}
 
     private record Channel(Joint joint, Target target, boolean inverted, float offset, int minUs, int maxUs) {
@@ -309,7 +307,6 @@ public class FirmataBridge implements RobotBridge {
                 }
                 if (streamingChannels != frame.channels()) break;
                 if (previous == null || previous != pulse) {
-                    // Servo.write() treats values >= 544 as microseconds.
                     byte[] position = FirmataMessageFactory.setAnalogPinValue((byte) target.pin(), pulse);
                     device.sendMessage(position);
                     sentValues.put(target, pulse);
@@ -394,10 +391,6 @@ public class FirmataBridge implements RobotBridge {
         if (!stopping) stats.recordError(message);
     }
 
-    /**
-     * firmata4j 2.3.8 throws a ClassCastException on I2C replies, so they are taken
-     * out of the byte stream here and only their device address is reported.
-     */
     private static final class I2cReplyTap implements TransportInterface {
         private static final int START_SYSEX = 0xF0;
         private static final int I2C_REPLY = 0x77;

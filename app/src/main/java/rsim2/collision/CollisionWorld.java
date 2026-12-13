@@ -18,6 +18,15 @@ public class CollisionWorld {
     private final Map<SceneNode, OBB> worldOBBs = new HashMap<>();
 
     private boolean debugWireframesEnabled = false;
+    private boolean environmentHandledByPhysics = false;
+
+    public void setEnvironmentHandledByPhysics(boolean handled) {
+        environmentHandledByPhysics = handled;
+    }
+
+    public boolean isEnvironmentHandledByPhysics() {
+        return environmentHandledByPhysics;
+    }
 
     public CollisionWorld() {
     }
@@ -47,6 +56,10 @@ public class CollisionWorld {
     }
 
     public CollisionResult update(SceneNode rootNode, List<Joint> joints) {
+        return update(rootNode, joints, environmentHandledByPhysics);
+    }
+
+    private CollisionResult update(SceneNode rootNode, List<Joint> joints, boolean skipEnvironment) {
         long startTimeNanos = System.nanoTime();
         lastResult.clear();
 
@@ -90,6 +103,7 @@ public class CollisionWorld {
             float groundY = filter.getGroundHeight();
             for (SceneNode node : meshNodes) {
                 if (!filter.shouldCheckGround(node)) continue;
+                if (skipEnvironment && node.getEnvironmentObject() != null) continue;
 
                 OBB obb = worldOBBs.get(node);
                 if (obb != null && obb.intersectsGround(groundY)) {
@@ -116,6 +130,9 @@ public class CollisionWorld {
                     if (!filter.shouldCheckPair(nodeA, nodeB, joints)) {
                         continue;
                     }
+                    if (skipEnvironment && (nodeA.getEnvironmentObject() != null || nodeB.getEnvironmentObject() != null)) {
+                        continue;
+                    }
 
                     AABB aabbB = worldAABBs.get(nodeB);
                     OBB obbB = worldOBBs.get(nodeB);
@@ -129,7 +146,6 @@ public class CollisionWorld {
                         continue;
                     }
 
-                    // An object between the jaws, or held by them, touches the gripper by design.
                     if (!zones.isEmpty() && GraspZone.gripIgnores(zones, nodeA, nodeB)) {
                         continue;
                     }
@@ -183,7 +199,7 @@ public class CollisionWorld {
                     }
                 }
 
-                CollisionResult res = update(rootNode, joints);
+                CollisionResult res = update(rootNode, joints, false);
                 if (res.hasCollision()) {
                     collisionFree = false;
                     if (outLogs != null) {

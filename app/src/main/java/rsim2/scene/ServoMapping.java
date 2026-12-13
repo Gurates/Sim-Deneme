@@ -3,7 +3,6 @@ package rsim2.scene;
 import java.util.List;
 import java.util.Locale;
 
-/** Simulation angle to servo pulse conversion shared by live sync and code export. */
 public final class ServoMapping {
     public static final int DEFAULT_MIN_PULSE_US = 544;
     public static final int DEFAULT_MAX_PULSE_US = 2400;
@@ -13,7 +12,6 @@ public final class ServoMapping {
     public static final int PCA9685_MAX_PULSE_US = 2600;
     public static final int PCA9685_DEFAULT_ADDRESS = 0x40;
     public static final int PCA9685_CHANNELS = 16;
-    // 25 MHz / (4096 * (121 + 1)) = 50 Hz
     public static final int PCA9685_PRESCALE = 121;
 
     private ServoMapping() {}
@@ -54,7 +52,6 @@ public final class ServoMapping {
         }
     }
 
-    /** The wiring shared by every movable joint, or null when the robot mixes pins and driver boards. */
     public static ServoOutput robotOutput(List<Joint> joints) {
         ServoOutput shared = null;
         for (Joint joint : movable(joints)) {
@@ -64,7 +61,6 @@ public final class ServoMapping {
         return shared != null ? shared : ServoOutput.DIRECT_PIN;
     }
 
-    /** The driver address shared by the robot's PCA9685 joints, or -1 when they use several boards. */
     public static int robotI2cAddress(List<Joint> joints) {
         int shared = -1;
         for (Joint joint : movable(joints)) {

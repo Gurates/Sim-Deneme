@@ -17,6 +17,12 @@ public final class EnvironmentMotionGuard {
                         Matrix4f localTransform, int zone) {}
     private record Bounds(OBB box, Matrix4f transform) {}
 
+    private boolean environmentContacts = true;
+
+    public void setEnvironmentContacts(boolean enabled) {
+        environmentContacts = enabled;
+    }
+
     public String validateStep(SceneNode root, List<Joint> joints, float[] before, float[] after) {
         if (root == null || joints == null) return null;
         if (before.length != joints.size() || after.length != joints.size()) return "Invalid motion sample size.";
@@ -56,7 +62,7 @@ public final class EnvironmentMotionGuard {
             for (int sample = 1; sample <= samples; sample++) {
                 apply(joints, before, after, (float) sample / samples);
                 List<Bounds> current = bounds(bodies);
-                String collision = collision(bodies, current, previous, true, zones);
+                String collision = collision(bodies, current, previous, true, zones, environmentContacts);
                 if (collision != null) return collision;
                 previous = current;
             }
@@ -71,7 +77,7 @@ public final class EnvironmentMotionGuard {
         List<Joint> poseJoints = joints == null ? List.of() : joints;
         List<GraspZone> zones = GraspZone.find(root, poseJoints);
         List<Body> bodies = bodies(root, poseJoints, zones);
-        return collision(bodies, bounds(bodies), null, false, zones);
+        return collision(bodies, bounds(bodies), null, false, zones, true);
     }
 
     private static void apply(List<Joint> joints, float[] from, float[] to, float t) {
@@ -95,7 +101,6 @@ public final class EnvironmentMotionGuard {
         if (node.getCollisionShape() != null) {
             collectShape(node, environment, movable, node.getCollisionShape(), new Matrix4f(), zone, result);
         } else for (var mesh : node.getMeshes()) {
-            // One body per mesh: combining separate finger meshes into one box would fill the open gripper gap.
             AABB local = new AABB(mesh.getMinBound(), mesh.getMaxBound());
             if (local.isValid()) result.add(new Body(node, environment, movable, local,
                     meshShape(mesh), new Matrix4f(), zone));
@@ -103,17 +108,12 @@ public final class EnvironmentMotionGuard {
         for (SceneNode child : node.getChildren()) collect(child, environment, movable, roots, result, zones);
     }
 
-    /**
-     * Convex shape of a mesh, built once per mesh. Rebuilding it here copied every vertex of every robot mesh on
-     * every frame (hundreds of thousands for detailed STL parts), which dominated the frame time.
-     */
     private static final Map<Mesh, ConvexMeshShape> MESH_SHAPES = Collections.synchronizedMap(new WeakHashMap<>());
 
     private static ConvexMeshShape meshShape(Mesh mesh) {
         return MESH_SHAPES.computeIfAbsent(mesh, m -> new ConvexMeshShape(uniqueVertices(m.getVertices())));
     }
 
-    /** Drops repeated corners (STL facets each carry their own copies). The convex hull, and so GJK, is unchanged. */
     private static float[] uniqueVertices(float[] vertices) {
         if (vertices == null) return null;
         record Key(int x, int y, int z) {}
@@ -133,7 +133,6 @@ public final class EnvironmentMotionGuard {
     private static void collectShape(SceneNode node, SceneNode environment, boolean movable, CollisionShape shape,
                                      Matrix4f localTransform, int zone, List<Body> result) {
         if (shape instanceof CompoundShape compound) {
-            // Check each part on its own so real openings (such as the gap between jaws) stay open.
             for (var entry : compound.getChildren()) collectShape(node, environment, movable, entry.getShape(),
                     new Matrix4f(localTransform).mul(entry.getLocalTransform()), zone, result);
         } else {
@@ -148,7 +147,6 @@ public final class EnvironmentMotionGuard {
             Matrix4f transform = body.node.getWorldTransform().mul(body.localTransform);
             OBB box = new OBB();
             box.fromAABBAndTransform(body.local, transform);
-            // Nonuniformly scaled, rotated ancestors may introduce shear. An AABB encloses it safely.
             if (Math.abs(box.getAxis(0).dot(box.getAxis(1))) > 0.0001f
                     || Math.abs(box.getAxis(0).dot(box.getAxis(2))) > 0.0001f
                     || Math.abs(box.getAxis(1).dot(box.getAxis(2))) > 0.0001f) {
@@ -162,7 +160,7 @@ public final class EnvironmentMotionGuard {
     }
 
     private static String collision(List<Body> bodies, List<Bounds> current, List<Bounds> previous, boolean checkGround,
-                                    List<GraspZone> zones) {
+                                    List<GraspZone> zones, boolean environment) {
         GripContext grip = new GripContext(zones);
         for (int i = 0; i < bodies.size(); i++) {
             Body a = bodies.get(i);
@@ -173,15 +171,15 @@ public final class EnvironmentMotionGuard {
                 boolean escaping = previous != null && ba.box.getMinY() > previous.get(i).box.getMinY() + EPS;
                 if (!unchanged && !escaping) return a.node.getId() + " intersects the ground.";
             }
+            if (!environment) continue;
             for (int j = i + 1; j < bodies.size(); j++) {
                 Body b = bodies.get(j);
-                if (a.environment == null && b.environment == null) continue; // Robot self-collision belongs to CollisionWorld.
+                if (a.environment == null && b.environment == null) continue;
                 if (a.environment != null && a.environment == b.environment) continue;
                 if (!a.movable && !b.movable) continue;
                 if (CollisionFilter.allowsRobotContact(a.environment, b.environment)) continue;
                 if (grip.ignores(a, b)) continue;
                 float overlap = penetration(ba.box, current.get(j).box);
-                // Surface contact is allowed, interior overlap is not. Boxes overlapping is not enough: the shapes must.
                 if (overlap <= EPS || !intersects(a, ba, b, current.get(j))) continue;
                 if (previous != null) {
                     if (ba.transform.equals(previous.get(i).transform, 1e-7f)

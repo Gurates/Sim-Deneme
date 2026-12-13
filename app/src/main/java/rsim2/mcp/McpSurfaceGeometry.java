@@ -104,7 +104,6 @@ final class McpSurfaceGeometry {
         faces.add(new SurfaceProximity.Triangle(faces.size(),a,c,d));
     }
 
-    /** Inscribed polygon surface for collision-only curved primitives. Labelled in every witness. */
     private static String curved(CollisionShape shape, Matrix4d world, List<SurfaceProximity.Triangle> faces) {
         Vector3d p0=new Vector3d(), p1=new Vector3d();
         double radius;
