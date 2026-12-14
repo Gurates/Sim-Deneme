@@ -79,7 +79,6 @@ application {
     mainClass = 'rsim2.App'
 }
 
-// Separate launcher keeps GUI/native initialization and logs off MCP stdout.
 tasks.register('mcpStartScripts', CreateStartScripts) {
     applicationName = 'rsim2-mcp'
     mainClass = 'rsim2.mcp.McpServer'
@@ -105,9 +104,6 @@ test {
     useJUnitPlatform()
 }
 
-// Windows Java launchers can decode Gradle's UTF-8 argument file using the
-// system code page. Keep the worker classpath ASCII; manifest URLs preserve
-// non-ASCII project paths without copying or changing the compiled classes.
 if (osName.contains('win') && rootProject.projectDir.absolutePath.any { it > '\u007f' }) {
     def testRuntimeFiles = sourceSets.test.runtimeClasspath
     def testClasspathJar = tasks.register('testClasspathJar', Jar) {

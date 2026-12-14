@@ -158,7 +158,7 @@ public class Engine {
             this.width = w;
             this.height = h;
             glViewport(0, 0, w, h);
-            if (camera != null) {
+            if (camera != null && w > 0 && h > 0) {
                 camera.setAspectRatio((float) w / h);
             }
         });
@@ -870,7 +870,7 @@ public class Engine {
                 double targetFrameTime = 1.0 / fpsLimit;
 
                 while (true) {
-                    double elapsed = (System.nanoTime() - now) / 1_000_000_000.0;
+                    double elapsed = glfwGetTime() - now;
                     double remaining = targetFrameTime - elapsed;
                     if (remaining <= 0) {
                         break;
