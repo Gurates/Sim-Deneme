@@ -9,6 +9,8 @@ import rsim2.scene.SceneNode;
 
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 import static org.lwjgl.opengl.GL11.*;
 import static org.lwjgl.opengl.GL15.*;
@@ -16,6 +18,22 @@ import static org.lwjgl.opengl.GL20.*;
 import static org.lwjgl.opengl.GL30.*;
 
 public class Renderer {
+    private static final Vector3f[] ROBOT_COLORS = {
+        new Vector3f(0.86f, 0.87f, 0.89f),
+        new Vector3f(0.50f, 0.54f, 0.60f)
+    };
+    private static final Vector3f[] OBJECT_COLORS = {
+        new Vector3f(0.93f, 0.69f, 0.20f),
+        new Vector3f(0.30f, 0.70f, 0.42f),
+        new Vector3f(0.62f, 0.45f, 0.85f),
+        new Vector3f(0.25f, 0.52f, 0.90f),
+        new Vector3f(0.65f, 0.47f, 0.32f),
+        new Vector3f(0.72f, 0.80f, 0.28f)
+    };
+
+    private final Map<SceneNode, Vector3f> objectColors = new WeakHashMap<>();
+    private int nextObjectColor;
+
     private ShaderProgram gridShaderProgram;
     private int gridVao;
     private int gridVbo, gridEbo;
@@ -31,6 +49,7 @@ public class Renderer {
     private int modelIsSelectedLocation;
     private int modelIsCollidingLocation;
     private int modelCameraPosLocation;
+    private int modelBaseColorLocation;
 
     private ShaderProgram wireframeShaderProgram;
     private int wireframeVao, wireframeVbo;
@@ -151,6 +170,7 @@ public class Renderer {
         modelIsSelectedLocation = modelShaderProgram.getUniformLocation("isSelected");
         modelIsCollidingLocation = modelShaderProgram.getUniformLocation("isColliding");
         modelCameraPosLocation = modelShaderProgram.getUniformLocation("cameraPos");
+        modelBaseColorLocation = modelShaderProgram.getUniformLocation("baseColor");
 
         testMesh = ObjLoader.load("/models/test.obj");
     }
@@ -184,7 +204,7 @@ public class Renderer {
                 glUniform3f(modelCameraPosLocation, camPos.x, camPos.y, camPos.z);
             }
 
-            renderNode(rootNode, selectedNode, collidingNodes);
+            renderNode(rootNode, selectedNode, collidingNodes, 0);
 
             modelShaderProgram.unbind();
         }
@@ -194,11 +214,21 @@ public class Renderer {
         }
     }
 
-    private void renderNode(SceneNode node, SceneNode selectedNode, java.util.Set<SceneNode> collidingNodes) {
+    private Vector3f baseColor(SceneNode node, int linkDepth) {
+        SceneNode object = node.getEnvironmentObject();
+        if (object == null) return ROBOT_COLORS[linkDepth % ROBOT_COLORS.length];
+        return objectColors.computeIfAbsent(object, o -> OBJECT_COLORS[nextObjectColor++ % OBJECT_COLORS.length]);
+    }
+
+    private void renderNode(SceneNode node, SceneNode selectedNode, java.util.Set<SceneNode> collidingNodes,
+                            int linkDepth) {
         if (!node.getMeshes().isEmpty()) {
             FloatBuffer modelBuffer = BufferUtils.createFloatBuffer(16);
             node.getWorldTransform().get(modelBuffer);
             glUniformMatrix4fv(modelModelLocation, false, modelBuffer);
+
+            Vector3f color = baseColor(node, linkDepth);
+            glUniform3f(modelBaseColorLocation, color.x, color.y, color.z);
 
             boolean isSel = (node == selectedNode);
             if (modelIsSelectedLocation >= 0) {
@@ -217,8 +247,9 @@ public class Renderer {
             }
         }
 
+        int childDepth = node.getMeshes().isEmpty() ? linkDepth : linkDepth + 1;
         for (SceneNode child : node.getChildren()) {
-            renderNode(child, selectedNode, collidingNodes);
+            renderNode(child, selectedNode, collidingNodes, childDepth);
         }
     }
 

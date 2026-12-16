@@ -184,7 +184,7 @@ public class Engine {
         setWindowIcon();
 
         GL.createCapabilities();
-        glClearColor(0.12f, 0.12f, 0.14f, 1.0f);
+        glClearColor(0.13f, 0.18f, 0.26f, 1.0f);
 
         glEnable(GL_DEPTH_TEST);
         glEnable(GL_BLEND);
