@@ -1,5 +1,4 @@
 [versions]
-guava = "33.4.6-jre"
 junit-jupiter = "5.12.1"
 lwjgl = "3.3.3"
 joml = "1.10.7"
@@ -8,7 +7,6 @@ gson = "2.10.1"
 physx = "2.9.0"
 
 [libraries]
-guava = { module = "com.google.guava:guava", version.ref = "guava" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit-jupiter" }
 lwjgl = { module = "org.lwjgl:lwjgl", version.ref = "lwjgl" }
 lwjgl-glfw = { module = "org.lwjgl:lwjgl-glfw", version.ref = "lwjgl" }

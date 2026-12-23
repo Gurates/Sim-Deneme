@@ -10,3 +10,4 @@ build
 ai_config.json
 features.md
 .lwjgl/
+app/bin/
