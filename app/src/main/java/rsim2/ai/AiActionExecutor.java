@@ -13,6 +13,7 @@ import rsim2.scene.ObjectInteractionController;
 import org.joml.Vector3f;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,6 +24,9 @@ public class AiActionExecutor {
     public static boolean isMotionRequest(String prompt) {
         return prompt != null && Pattern.compile("(?iu)\\b(hareket|tut|yakala|kavra|bırak|birak|taşı|tasi|döndür|dondur|kaldır|kaldir|yaklaş|yaklas|move|lift|grasp|grab|pick|release|rotate|home)\\b").matcher(prompt).find();
     }
+
+    private static final float START_TOLERANCE = (float) Math.toRadians(0.5);
+    private static final float MIN_LEAD_IN = 0.1f;
 
     private static final Pattern JSON_BLOCK_PATTERN = Pattern.compile("```(?:json|action)?\\s*(\\{[\\s\\S]*?\\})\\s*```", Pattern.CASE_INSENSITIVE);
 
@@ -102,6 +106,8 @@ public class AiActionExecutor {
                     if (obj.has("keyframes")) animation = parseAnimationSequence(obj, joints);
                     if (obj.has("animation")) animation = parseAnimationSequence(obj.getAsJsonObject("animation"), joints);
                     if (obj.has("trajectory")) animation = parseAnimationSequence(obj.getAsJsonObject("trajectory"), joints);
+                    if (animation != null && !animation.isLoop() && motionPlayer != null && !motionPlayer.isSegmentedMotion())
+                        animation = startFromCurrentPose(animation, joints);
                     if (obj.has("system")) {
                         JsonElement stop = obj.getAsJsonObject("system").get("estop");
                         if (stop == null || !stop.isJsonPrimitive() || !stop.getAsJsonPrimitive().isBoolean())
@@ -320,6 +326,37 @@ public class AiActionExecutor {
         }
         sequence.sortKeyframes();
         return sequence;
+    }
+
+    private static MotionSequence startFromCurrentPose(MotionSequence animation, List<Joint> joints) {
+        List<Keyframe> frames = animation.getKeyframes();
+        Map<String, Float> pose = new HashMap<>();
+        float shift = 0;
+        for (Joint joint : joints) {
+            Keyframe first = frames.stream().filter(frame -> frame.getJointAngle(joint.getId()) != null).findFirst().orElse(null);
+            if (first == null) continue;
+            float current = joint.getCurrentAngleRadians();
+            pose.put(joint.getId(), (float) Math.toDegrees(current));
+            double target = Math.max(joint.getMinLimit(), Math.min(joint.getMaxLimit(), Math.toRadians(first.getJointAngle(joint.getId()))));
+            float distance = (float) Math.abs(target - current);
+            if (first.getTimeSeconds() == 0 && distance <= START_TOLERANCE) continue;
+            float lead = Math.max(MIN_LEAD_IN, 1.5f * distance / Math.max(0.01f, joint.getMaxSpeed() * joint.getTargetSpeedRatio()));
+            shift = Math.max(shift, lead - first.getTimeSeconds());
+        }
+        MotionSequence result = new MotionSequence(animation.getName(), animation.getDurationSeconds() + shift, false);
+        result.addKeyframe(new Keyframe(0, pose));
+        for (Keyframe frame : frames) {
+            float time = frame.getTimeSeconds() + shift;
+            if (time <= 0) continue;
+            Keyframe shifted = new Keyframe(time, frame.getJointAnglesDegrees());
+            for (Joint joint : joints) {
+                Float angle = shifted.getJointAngle(joint.getId());
+                if (angle != null) shifted.addJointAngle(joint.getId(), (float) Math.toDegrees(
+                        Math.max(joint.getMinLimit(), Math.min(joint.getMaxLimit(), Math.toRadians(angle)))));
+            }
+            result.addKeyframe(shifted);
+        }
+        return result;
     }
 
     private static Vector3f readOffset(JsonObject action, Vector3f fallback) {

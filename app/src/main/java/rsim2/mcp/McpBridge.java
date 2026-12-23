@@ -122,7 +122,7 @@ public final class McpBridge implements AutoCloseable {
                 if (!enabled || request.reply.isCancelled()) continue;
                 requestDeadline.set(request.deadline);
                 try { ensureRequestActive(); request.reply.complete(handler.apply(request.payload)); }
-                catch (RuntimeException e) { request.reply.complete(failure(e.getMessage())); }
+                catch (RuntimeException e) { request.reply.complete(failure(e)); }
                 finally { requestDeadline.remove(); }
             }
         }
@@ -166,6 +166,13 @@ public final class McpBridge implements AutoCloseable {
             socket.getOutputStream().write((request + "\n").getBytes(StandardCharsets.UTF_8));
             return JsonParser.parseString(readLine(socket.getInputStream())).getAsJsonObject();
         }
+    }
+
+    static JsonObject failure(RuntimeException error) {
+        JsonObject result = failure(error.getMessage());
+        JsonObject details = McpRobotController.errorDetails(error);
+        if (details != null) result.add("error_details", details);
+        return result;
     }
 
     public static JsonObject failure(String message) {

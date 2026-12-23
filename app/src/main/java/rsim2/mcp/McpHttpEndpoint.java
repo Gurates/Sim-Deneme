@@ -14,11 +14,14 @@ import java.util.HexFormat;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 
 
 public final class McpHttpEndpoint implements AutoCloseable {
     public record Connection(String url, String token) {}
     private static final int MAX_REQUEST_BYTES = 262144;
+    static final int MAX_WAITERS = 4;
+    private final Semaphore waitSlots = new Semaphore(MAX_WAITERS);
     private final HttpServer http;
     private final ExecutorService workers;
     private final Connection connection;
@@ -27,7 +30,7 @@ public final class McpHttpEndpoint implements AutoCloseable {
         String token = persistentToken(tokenFile);
         http = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 16);
         connection = new Connection("http://127.0.0.1:" + http.getAddress().getPort() + "/mcp", token);
-        workers = Executors.newFixedThreadPool(4, work -> {
+        workers = Executors.newFixedThreadPool(4 + MAX_WAITERS, work -> {
             Thread thread = new Thread(work, "RSim2-MCP-HTTP");
             thread.setDaemon(true);
             return thread;
@@ -82,7 +85,7 @@ public final class McpHttpEndpoint implements AutoCloseable {
                 exchange.sendResponseHeaders(413, -1);
                 return;
             }
-            var reply = new McpServer(caller).handle(new String(request, StandardCharsets.UTF_8));
+            var reply = new McpServer(caller, waitSlots).handle(new String(request, StandardCharsets.UTF_8));
             if (reply == null) {
                 exchange.sendResponseHeaders(202, -1);
                 return;

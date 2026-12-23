@@ -16,6 +16,7 @@ public class MotionPlayer {
     private float playbackSpeed = 1.0f;
     private boolean isPlaying = false;
     private boolean isLooping = false;
+    private boolean segmentedMotion;
     private long stopGeneration;
     private long seekGeneration;
     private boolean replayingEvents;
@@ -34,11 +35,23 @@ public class MotionPlayer {
         interactionStart.clear();
         isPlaying = false;
         this.sequence = sequence;
+        if (sequence != null) sequence.setSegmented(segmentedMotion);
         this.currentTime = 0.0f;
         this.isLooping = sequence != null && sequence.isLoop();
         replayingEvents = false;
         previewingIncompleteMotion = false;
         nextEvent = 0;
+    }
+
+    public boolean isSegmentedMotion() {
+        return segmentedMotion;
+    }
+
+    public void setSegmentedMotion(boolean segmented) {
+        boolean midMotion = hasSequence() && currentTime > 0.0f && currentTime < sequence.getDurationSeconds();
+        if (isPlaying || replayingEvents || previewingIncompleteMotion || midMotion) return;
+        segmentedMotion = segmented;
+        if (sequence != null) sequence.setSegmented(segmented);
     }
 
     public MotionSequence getSequence() {
@@ -131,7 +144,7 @@ public class MotionPlayer {
                 nextTime = Math.min(nextTime, sequence.getEvents().get(nextEvent).timeSeconds());
             }
         }
-        if (replayingEvents || previewingIncompleteMotion) {
+        if (segmentedMotion && (replayingEvents || previewingIncompleteMotion)) {
             List<Keyframe> frames = sequence.getKeyframes();
             if (nextReplayFrame < frames.size() && nextTime >= frames.get(nextReplayFrame).getTimeSeconds()) {
                 nextTime = frames.get(nextReplayFrame).getTimeSeconds();
@@ -140,7 +153,7 @@ public class MotionPlayer {
                 } while (nextReplayFrame < frames.size() && frames.get(nextReplayFrame).getTimeSeconds() == nextTime);
             }
         }
-        currentTime = nextTime;
+        currentTime = sequence.limitStep(currentTime, nextTime);
 
         float duration = sequence.getDurationSeconds();
         if (currentTime >= duration) {

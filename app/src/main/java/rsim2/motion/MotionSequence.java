@@ -11,6 +11,10 @@ public class MotionSequence {
     private final List<Keyframe> keyframes = new ArrayList<>();
     private final List<MotionEvent> events = new ArrayList<>();
     private transient boolean incomplete;
+    private transient boolean segmented;
+    private TreeSet<Float> restTimes;
+    private Boolean pathChecked;
+    private transient MotionCurve curve;
 
     public MotionSequence() {
     }
@@ -59,6 +63,19 @@ public class MotionSequence {
 
     public void setIncomplete(boolean incomplete) { this.incomplete = incomplete; }
 
+    public boolean isSegmented() { return segmented; }
+
+    public void setSegmented(boolean segmented) { this.segmented = segmented; }
+
+    public void addRestTime(float timeSeconds) {
+        if (restTimes == null) restTimes = new TreeSet<>();
+        restTimes.add(timeSeconds);
+    }
+
+    public boolean isPathChecked() { return pathChecked != null && pathChecked; }
+
+    public void setPathChecked(boolean checked) { pathChecked = checked ? true : null; }
+
     public void validateReplay(SceneNode root, ObjectInteractionController interactions) {
         validateReplay(root, interactions::isHeld);
     }
@@ -85,6 +102,10 @@ public class MotionSequence {
 
     public void appendKeyframes(MotionSequence continuation) {
         float start = durationSeconds;
+        if (!segmented && hasKeyframes() && continuation.hasKeyframes()
+                && keyframes.getLast().getTimeSeconds() < start && continuation.keyframes.getFirst().getTimeSeconds() == 0) {
+            addKeyframe(new Keyframe(start, continuation.keyframes.getFirst().getJointAnglesDegrees()));
+        }
         for (Keyframe frame : continuation.keyframes) {
             if (frame.getTimeSeconds() > 0) {
                 addKeyframe(new Keyframe(start + frame.getTimeSeconds(), frame.getJointAnglesDegrees()));
@@ -116,12 +137,28 @@ public class MotionSequence {
     }
 
     public void sample(float timeSeconds, Map<String, Float> outAngles) {
+        sampleClamped(localTime(timeSeconds), outAngles);
+    }
+
+    public float localTime(float timeSeconds) {
         float t = timeSeconds;
         if (loop && durationSeconds > 0.0f) {
             t = t % durationSeconds;
             if (t < 0) t += durationSeconds;
         }
-        sampleClamped(t, outAngles);
+        return t;
+    }
+
+    public MotionCurve curve() {
+        NavigableSet<Float> rests = restTimes == null ? new TreeSet<>() : new TreeSet<>(restTimes);
+        for (MotionEvent event : events) rests.add(event.timeSeconds());
+        if (curve == null || !curve.matches(keyframes, rests, isPathChecked()))
+            curve = new MotionCurve(keyframes, rests, isPathChecked());
+        return curve;
+    }
+
+    float limitStep(float from, float to) {
+        return segmented || !isPathChecked() ? to : curve().limitStep(from, to);
     }
 
     public void sampleClamped(float timeSeconds, Map<String, Float> outAngles) {
@@ -138,6 +175,11 @@ public class MotionSequence {
         }
 
         float t = Math.max(0.0f, Math.min(durationSeconds, timeSeconds));
+        if (!segmented) {
+            curve().sample(t, outAngles);
+            return;
+        }
+
         Keyframe prevKf = keyframes.get(0);
         Keyframe nextKf = keyframes.get(keyframes.size() - 1);
 

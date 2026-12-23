@@ -111,7 +111,11 @@ public class ToolbarPanel {
         }
 
         ImGui.sameLine();
-        if (ImGui.button("Save Project", 100.0f, 24.0f)) {
+        boolean justSaved = System.currentTimeMillis() - engine.getLastAutoSaveTime() < 2000;
+        if (justSaved) ImGui.pushStyleColor(ImGuiCol.Text, 0.10f, 0.55f, 0.20f, 1.0f);
+        boolean saveClicked = ImGui.button(justSaved ? "Saved###saveProject" : "Save Project###saveProject", 100.0f, 24.0f);
+        if (justSaved) ImGui.popStyleColor();
+        if (saveClicked) {
             String currentPath = engine.getCurrentProjectPath();
             if (currentPath != null && !currentPath.trim().isEmpty()) {
                 engine.saveProject(currentPath);
@@ -123,7 +127,7 @@ public class ToolbarPanel {
         ImGui.sameLine();
         ImGui.pushStyleColor(ImGuiCol.Button, 0.15f, 0.55f, 0.45f, 1.0f);
         ImGui.pushStyleColor(ImGuiCol.ButtonHovered, 0.20f, 0.68f, 0.55f, 1.0f);
-        if (ImGui.button("Import Robot", 120.0f, 24.0f)) {
+        if (ImGui.button("Import Robot", 100.0f, 24.0f)) {
             try (MemoryStack stack = stackPush()) {
                 PointerBuffer filters = stack.mallocPointer(2);
                 filters.put(stack.UTF8("*.urdf"));
@@ -141,7 +145,7 @@ public class ToolbarPanel {
 
         ImGui.sameLine();
 
-        if (ImGui.button("Import Object", 120.0f, 24.0f)) {
+        if (ImGui.button("Import Object", 108.0f, 24.0f)) {
             SceneNode model = EnvironmentModelImporter.importModel();
         }
 
@@ -155,7 +159,7 @@ public class ToolbarPanel {
         MotionPlayer motionPlayer = engine.getMotionPlayer();
         boolean hasSequence = (motionPlayer != null && motionPlayer.hasSequence());
 
-        float centerControlsWidth = 330.0f;
+        float centerControlsWidth = 380.0f;
         float centerStartX = (displayWidth - centerControlsWidth) * 0.5f;
 
         if (ImGui.getCursorPosX() < centerStartX) {
@@ -228,7 +232,10 @@ public class ToolbarPanel {
             ImGui.setTooltip("Interaction motions run once. Use Play to run the motion again.");
         }
 
-        ImGui.sameLine(displayWidth - 620.0f);
+        ImGui.sameLine();
+        renderSegmentedToggle(motionPlayer, isPlaying);
+
+        ImGui.sameLine(displayWidth - 555.0f);
         renderMotionFiles(motionPlayer);
 
 
@@ -252,9 +259,9 @@ public class ToolbarPanel {
         }
 
 
-        ImGui.sameLine(displayWidth - 400.0f);
+        ImGui.sameLine(displayWidth - 383.0f);
 
-        if (ImGui.button("MCP", 72.0f, 24.0f)) {
+        if (ImGui.button("MCP", 48.0f, 24.0f)) {
             mcpPanel.toggleVisible();
         }
         if (ImGui.isItemHovered()) {
@@ -267,14 +274,6 @@ public class ToolbarPanel {
         }
 
         ImGui.sameLine();
-
-        long now = System.currentTimeMillis();
-        if (now - engine.getLastAutoSaveTime() < 2000) {
-            ImGui.textColored(0.4f, 0.85f, 0.4f, 1.0f, "Saved");
-            ImGui.sameLine();
-            ImGui.textDisabled("|");
-            ImGui.sameLine();
-        }
 
         boolean collisionActive = (collisionPanel != null && collisionPanel.isVisible());
         boolean hasCollisions = (engine.getCollisionWorld() != null && engine.getCollisionWorld().getLastResult().hasCollision());
@@ -342,8 +341,35 @@ public class ToolbarPanel {
         sceneObjectHierarchy.render(rootNode, selectionManager);
     }
 
+    private void renderSegmentedToggle(MotionPlayer player, boolean playing) {
+        boolean segmented = player != null && player.isSegmentedMotion();
+        boolean pausedMidway = player != null && player.hasSequence() && (player.isReplayingEvents()
+                || player.isPreviewingIncompleteMotion()
+                || player.getCurrentTime() > 0.0f && player.getCurrentTime() < player.getDuration());
+        boolean locked = player == null || playing || pausedMidway || engine.hasActiveMotionTask();
+        if (segmented) {
+            ImGui.pushStyleColor(ImGuiCol.Button, 0.2f, 0.55f, 0.85f, 1.0f);
+            ImGui.pushStyleColor(ImGuiCol.ButtonHovered, 0.3f, 0.65f, 0.95f, 1.0f);
+        }
+        ImGui.beginDisabled(locked);
+        if (ImGui.button("Segmented", 80.0f, 24.0f)) {
+            player.setSegmentedMotion(!segmented);
+            if (aiPanel != null) {
+                aiPanel.getConfig().setSegmentedMotion(player.isSegmentedMotion());
+                aiPanel.getConfig().save();
+            }
+        }
+        ImGui.endDisabled();
+        if (segmented) ImGui.popStyleColor(2);
+        if (ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
+            String hint = "Segmented motion: " + (segmented ? "ON" : "OFF")
+                    + "\nOFF: each request runs as one continuous motion.\nON: the arm stops at each keyframe.";
+            ImGui.setTooltip(locked ? hint + "\nFinish or stop the current motion to change this." : hint);
+        }
+    }
+
     private void renderMotionFiles(MotionPlayer player) {
-        if (ImGui.button("Motion", 72.0f, 24.0f)) ImGui.openPopup("Motion files");
+        if (ImGui.button("Motion", 60.0f, 24.0f)) ImGui.openPopup("Motion files");
         if (!ImGui.beginPopup("Motion files")) return;
         MotionSequence sequence = player.getSequence();
         if (sequence != null) {

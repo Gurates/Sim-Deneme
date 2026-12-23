@@ -111,6 +111,10 @@ public class AIPanel {
         }
     }
 
+    public AiConfig getConfig() {
+        return config;
+    }
+
     public void setCollisionWorld(CollisionWorld collisionWorld) {
         this.collisionWorld = collisionWorld;
     }

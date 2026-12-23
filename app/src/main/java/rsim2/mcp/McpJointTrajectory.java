@@ -53,9 +53,11 @@ final class McpJointTrajectory {
                     Joint joint = byId.get(entry.getKey());
                     float degrees = McpRobotController.number(entry.getValue());
                     double radians = Math.toRadians(degrees);
-                    if (joint == null || joint.getMotor() == null || radians < joint.getMinLimit() - 1e-6
-                            || radians > joint.getMaxLimit() + 1e-6)
-                        throw new IllegalArgumentException("Unknown, fixed or out-of-range joint: " + entry.getKey());
+                    if (joint == null || joint.getMotor() == null)
+                        throw McpToolException.unknownJoint("Unknown, fixed or out-of-range joint: " + entry.getKey(), entry.getKey(), joints);
+                    if (radians < joint.getMinLimit() - 1e-6 || radians > joint.getMaxLimit() + 1e-6)
+                        throw McpToolException.jointLimit("Waypoint " + (sequence.getKeyframes().size() - 1)
+                                + " (0-based) has an out-of-range joint: " + entry.getKey(), joint, degrees, sequence.getKeyframes().size() - 1);
                     float distance = (float) Math.toRadians(Math.abs(degrees - pose.get(entry.getKey())));
                     float speed = joint.getMotor().getEffectiveCruiseSpeed();
                     float acceleration = joint.getMotor().getAcceleration();
@@ -66,9 +68,14 @@ final class McpJointTrajectory {
                 }
             }
             float seconds = step.has("seconds") ? McpRobotController.number(step.get("seconds")) : minimum;
-            if (seconds + .00001f < minimum)
-                throw new IllegalArgumentException("Waypoint " + sequence.getKeyframes().size()
-                        + " requires at least " + minimum + " seconds for the current motor limits.");
+            if (seconds + .00001f < minimum) {
+                JsonObject details = McpToolException.details("waypoint_too_fast");
+                details.addProperty("waypoint_index", sequence.getKeyframes().size() - 1);
+                details.addProperty("requested_seconds", seconds);
+                details.addProperty("minimum_seconds", minimum);
+                throw new McpToolException("Waypoint " + (sequence.getKeyframes().size() - 1) + " (0-based) requires at least " + minimum
+                        + " seconds for the current motor limits. Omit seconds for automatic timing.", details);
+            }
             time += seconds;
             if (time > 3600) throw new IllegalArgumentException("Trajectory duration exceeds one hour.");
             sequence.addKeyframe(new Keyframe(time, pose));
@@ -81,7 +88,8 @@ final class McpJointTrajectory {
         String type = McpRobotController.string(args, "type");
         SceneNode object = ObjectInteractionController.findNode(root, McpRobotController.string(args, "object"));
         if (object == null || object == root || object.isRobotPart())
-            throw new IllegalArgumentException("Object must identify an environment object.");
+            throw McpToolException.unknownObject("Object must identify an environment object: " + McpRobotController.string(args, "object"),
+                    McpRobotController.string(args, "object"), root);
         if ("release".equals(type) && args.size() == 2) return new Event(time, object, null, null);
         if (!"capture".equals(type) || args.size() != 4)
             throw new IllegalArgumentException("Expected capture (object, tool, tool_offset) or release (object).");

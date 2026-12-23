@@ -221,6 +221,7 @@ public class Engine {
 
         collisionPanel = new CollisionPanel(this, rootNode, joints, selectionManager, collisionWorld);
         aiPanel = new AIPanel(this, rootNode, selectionManager, joints, motionPlayer, collisionWorld);
+        motionPlayer.setSegmentedMotion(aiPanel.getConfig().isSegmentedMotion());
         bridgePanel = new BridgePanel(motionPlayer, joints);
         rsim2.bridge.BridgeManager.getInstance().registerJoints(joints);
         toolbarPanel = new ToolbarPanel(this, rootNode, selectionManager, commandHistory, aiPanel, bridgePanel, collisionPanel);
@@ -676,6 +677,7 @@ public class Engine {
             if (aiPanel != null) {
                 aiPanel.getObjectInteractions().setContactQuery(physicsActive && physicsWorld.isRunning() ? physicsWorld : null);
             }
+            mcpRobot.setPhysics(physicsActive && physicsWorld.isRunning() ? physicsWorld : null);
             if (physicsActive) physicsWorld.beginFrame();
             motionCollisionState.beginStep(rootNode, joints);
             if (aiPanel != null) {

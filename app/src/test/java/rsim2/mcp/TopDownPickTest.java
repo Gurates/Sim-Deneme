@@ -111,6 +111,7 @@ class TopDownPickTest {
     }
 
     @Test void blockedInteractionCanReplayItsJointPathWithoutReplayingEvents() {
+        player.setSegmentedMotion(true);
         box.getLocalPosition().set(2.3f, 1, 0);
         box.setCollisionShape(null);
         call("execute_trajectory", """
@@ -177,6 +178,7 @@ class TopDownPickTest {
     }
 
     @Test void jointTrajectoryExecutesContactAndReleaseAtTheirWaypoints() {
+        player.setSegmentedMotion(true);
         box.getLocalPosition().set(2.3f,1,0);
         box.setCollisionShape(null);
         call("execute_trajectory", """
@@ -237,5 +239,68 @@ class TopDownPickTest {
         robot.afterStep(root,joints,player,null);
         assertEquals("blocked",call("get_task_status","{}").get("state").getAsString());
         assertFalse(player.isPlaying()); assertSame(root,box.getParent());
+    }
+
+    @Test void continuousTrajectoryStepsOnlyToEventsAndKeepsItsCurveAfterCompletion() {
+        box.getLocalPosition().set(2.3f,1,0);
+        box.setCollisionShape(null);
+        var status = call("execute_trajectory", """
+                {"waypoints":[{"event":{"type":"capture","object":"box","tool":"tool","tool_offset":[0,0,0]}},
+                              {"targets_degrees":{"a":10}},
+                              {"targets_degrees":{"a":20},"event":{"type":"release","object":"box"}},
+                              {"targets_degrees":{"a":30}}]}
+                """);
+        assertEquals("continuous", status.get("motion_mode").getAsString());
+        MotionSequence sequence = player.getSequence();
+        var frames = sequence.getKeyframes();
+        List<Map<String, Float>> running = curve(sequence);
+        float middle = frames.get(2).getTimeSeconds(), release = frames.get(3).getTimeSeconds();
+        assertTrue(angle(sequence, middle + .01f) - angle(sequence, middle) > .05f);
+        assertEquals(0, angle(sequence, release + .001f) - angle(sequence, release), .001f);
+        for (float expected : new float[]{frames.get(1).getTimeSeconds(), release, sequence.getDurationSeconds()}) {
+            player.update(robot.limitDelta(60, player), joints);
+            assertEquals(expected, player.getCurrentTime());
+            robot.afterStep(root, joints, player, null);
+            assertSame(expected == frames.get(1).getTimeSeconds() ? tool : root, box.getParent());
+        }
+        assertEquals("completed", call("get_task_status", "{}").get("state").getAsString());
+        assertEquals(2, sequence.getEvents().size());
+        assertEquals(running, curve(sequence));
+        player.setSegmentedMotion(true);
+        assertEquals("segmented", call("get_task_status", "{}").get("motion_mode").getAsString());
+    }
+
+    @Test void continuousPickRestsAtCaptureAndKeepsItsCurveAfterCompletion() {
+        call("pick_object_top_down", arguments);
+        MotionSequence sequence = player.getSequence();
+        List<Map<String, Float>> running = curve(sequence);
+        boolean hitCapture = false;
+        for (int i = 0; i < 20000 && player.isPlaying(); i++) {
+            player.update(robot.limitDelta(.017f, player), joints);
+            boolean held = box.getParent() == tool;
+            robot.afterStep(root, joints, player, null);
+            if (!held && box.getParent() == tool) hitCapture = true;
+        }
+        assertTrue(hitCapture);
+        assertEquals("completed", call("get_task_status", "{}").get("state").getAsString());
+        float capture = sequence.getEvents().getFirst().timeSeconds();
+        assertEquals(angle(sequence, capture), angle(sequence, capture + .0005f), .003f);
+        assertEquals(running, curve(sequence));
+    }
+
+    private static float angle(MotionSequence sequence, float time) {
+        Map<String, Float> angles = new HashMap<>();
+        sequence.sampleClamped(time, angles);
+        return angles.get("a");
+    }
+
+    private static List<Map<String, Float>> curve(MotionSequence sequence) {
+        List<Map<String, Float>> samples = new ArrayList<>();
+        for (int i = 0; i <= 200; i++) {
+            Map<String, Float> angles = new HashMap<>();
+            sequence.sampleClamped(sequence.getDurationSeconds() * i / 200, angles);
+            samples.add(angles);
+        }
+        return samples;
     }
 }

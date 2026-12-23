@@ -148,6 +148,35 @@ class ServoExportFidelityTest {
         }
     }
 
+    @Test
+    void exportsFollowThePlaybackCurveInBothModes() {
+        Joint shoulder = servo("shoulder", 9);
+        var motion = new MotionSequence("Modes", 3, false);
+        for (int i = 0; i < 4; i++) motion.addKeyframe(new Keyframe(i, Map.of("shoulder", i * 20f)));
+        motion.addEvent(new MotionEvent(2, "box", "gripper", 0, 0, 0));
+        List<List<Command>> exports = new ArrayList<>();
+        for (boolean segmented : new boolean[]{false, true}) {
+            motion.setSegmented(segmented);
+            var commands = arduinoCommands(TrajectoryExporter.toArduinoSketch(motion, List.of(shoulder), 20));
+            assertEquals(commands, pythonCommands(TrajectoryExporter.toPythonScript(motion, List.of(shoulder), 20)));
+            assertEquals(61, commands.size());
+            Map<String, Float> sampled = new HashMap<>();
+            for (Command command : commands) {
+                motion.sampleClamped(command.timeUs() / 1_000_000f, sampled);
+                assertEquals((90 + sampled.get("shoulder")) * 100, command.targets().getFirst(), 1);
+            }
+            String[] csv = TrajectoryExporter.toCsv(motion, 20).split("\n");
+            for (int row = 1; row < csv.length; row++) {
+                String[] cells = csv[row].split(",");
+                motion.sampleClamped(Float.parseFloat(cells[0]), sampled);
+                assertEquals(sampled.get("shoulder"), Float.parseFloat(cells[1]), .02);
+            }
+            exports.add(commands);
+        }
+        assertTrue(exports.get(0).get(21).targets().getFirst() - exports.get(0).get(20).targets().getFirst() > 80);
+        assertTrue(exports.get(1).get(21).targets().getFirst() - exports.get(1).get(20).targets().getFirst() < 20);
+    }
+
     private static Joint servo(String name, int pin) {
         Joint joint = new Joint(name, null, null, JointType.REVOLUTE, null);
         joint.setPin(pin);

@@ -1,6 +1,7 @@
 package rsim2.telemetry;
 
 import rsim2.motion.Keyframe;
+import rsim2.motion.MotionCurve;
 import rsim2.motion.MotionSequence;
 import rsim2.scene.Joint;
 import rsim2.scene.JointType;
@@ -125,13 +126,18 @@ record ServoTrajectory(String name, boolean loop, boolean hasSceneEvents, List<C
 
         List<Sample> samples = new ArrayList<>(clock.size());
         List<Keyframe> frames = sequence.getKeyframes();
+        MotionCurve curve = sequence.isSegmented() ? null : sequence.curve();
         MotionSequence segment = new MotionSequence("Export segment", duration, false);
+        segment.setSegmented(true);
         Map<String, Float> interpolated = new HashMap<>();
         int left = 0;
         int[] targets = new int[channels.size()];
         for (var tick : clock.entrySet()) {
             float time = tick.getValue();
-            if (time <= frames.getFirst().getTimeSeconds()) {
+            if (curve != null) {
+                curve.sample(time, interpolated);
+                sampled = interpolated;
+            } else if (time <= frames.getFirst().getTimeSeconds()) {
                 sampled = frames.getFirst().getJointAnglesDegrees();
             } else if (time >= frames.getLast().getTimeSeconds()) {
                 sampled = frames.getLast().getJointAnglesDegrees();

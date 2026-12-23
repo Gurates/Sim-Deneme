@@ -28,12 +28,16 @@ public class AiConfig {
     private String geminiModel = "gemini-3.6-flash";
     private String openAiApiKey = "";
     private String openAiModel = "gpt-4o-mini";
+    private boolean segmentedMotion = false;
 
     private static final String CONFIG_FILE_NAME = "ai_config.json";
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
     public static AiConfig load() {
-        File file = new File(CONFIG_FILE_NAME);
+        return load(new File(CONFIG_FILE_NAME));
+    }
+
+    static AiConfig load(File file) {
         if (file.exists() && file.isFile()) {
             try (FileReader reader = new FileReader(file)) {
                 AiConfig config = GSON.fromJson(reader, AiConfig.class);
@@ -48,7 +52,11 @@ public class AiConfig {
     }
 
     public void save() {
-        try (FileWriter writer = new FileWriter(CONFIG_FILE_NAME)) {
+        save(new File(CONFIG_FILE_NAME));
+    }
+
+    void save(File file) {
+        try (FileWriter writer = new FileWriter(file)) {
             GSON.toJson(this, writer);
         } catch (Exception e) {
             System.err.println("Failed to save AI config: " + e.getMessage());
@@ -93,6 +101,14 @@ public class AiConfig {
 
     public void setOpenAiModel(String openAiModel) {
         this.openAiModel = (openAiModel != null && !openAiModel.trim().isEmpty()) ? openAiModel.trim() : "gpt-4o-mini";
+    }
+
+    public boolean isSegmentedMotion() {
+        return segmentedMotion;
+    }
+
+    public void setSegmentedMotion(boolean segmentedMotion) {
+        this.segmentedMotion = segmentedMotion;
     }
 
     public String getActiveApiKey() {

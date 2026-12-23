@@ -6,44 +6,33 @@ in vec3 fragPos;
 uniform int isSelected;
 uniform int isColliding;
 uniform vec3 cameraPos;
+uniform vec3 baseColor;
 
 out vec4 outColor;
 
+vec3 shade(vec3 color, vec3 norm, vec3 viewDir) {
+    vec3 lightDir = normalize(vec3(0.5, 1.0, 0.4));
+    vec3 ambient = mix(vec3(0.20, 0.20, 0.22), vec3(0.34, 0.36, 0.40), norm.y * 0.5 + 0.5);
+    float key = max(dot(norm, lightDir), 0.0) * 0.50;
+    float headlight = max(dot(norm, viewDir), 0.0) * 0.25;
+    float specular = pow(max(dot(norm, normalize(lightDir + viewDir)), 0.0), 40.0) * 0.12;
+    return color * (ambient + key + headlight) + specular;
+}
+
 void main() {
     vec3 norm = normalize(fragNormal);
-    vec3 lightDir = normalize(vec3(0.5, 1.0, 0.4));
-    
-    float diff = max(dot(norm, lightDir), 0.0);
-    float ambient = 0.35;
-    
-    vec3 baseColor = vec3(0.72, 0.76, 0.82);
-    
+    vec3 viewDir = normalize(cameraPos - fragPos);
+    float facing = max(dot(viewDir, norm), 0.0);
+
+    vec3 finalColor;
     if (isColliding == 1) {
-        baseColor = vec3(0.95, 0.24, 0.22);
-        
-        vec3 viewDir = normalize(cameraPos - fragPos);
-        float rim = 1.0 - max(dot(viewDir, norm), 0.0);
-        rim = pow(rim, 2.0);
-        
-        vec3 rimColor = vec3(1.0, 0.6, 0.3);
-        vec3 litColor = baseColor * (ambient + diff * 0.65);
-        vec3 finalColor = mix(litColor, rimColor, rim * 0.9);
-        
-        outColor = vec4(finalColor, 1.0);
+        float rim = pow(1.0 - facing, 2.0);
+        finalColor = mix(shade(vec3(0.95, 0.24, 0.22), norm, viewDir), vec3(1.0, 0.6, 0.3), rim * 0.9);
     } else if (isSelected == 1) {
-        baseColor = vec3(0.88, 0.82, 0.72);
-        
-        vec3 viewDir = normalize(cameraPos - fragPos);
-        float rim = 1.0 - max(dot(viewDir, norm), 0.0);
-        rim = pow(rim, 2.2);
-        
-        vec3 rimColor = vec3(0.15, 0.85, 1.0);
-        vec3 litColor = baseColor * (ambient + diff * 0.65);
-        vec3 finalColor = mix(litColor, rimColor, rim * 0.85);
-        
-        outColor = vec4(finalColor, 1.0);
+        float rim = pow(1.0 - facing, 2.2);
+        finalColor = mix(shade(vec3(0.88, 0.82, 0.72), norm, viewDir), vec3(0.15, 0.85, 1.0), rim * 0.85);
     } else {
-        vec3 finalColor = baseColor * (ambient + diff * 0.65);
-        outColor = vec4(finalColor, 1.0);
+        finalColor = shade(baseColor, norm, viewDir);
     }
+    outColor = vec4(finalColor, 1.0);
 }

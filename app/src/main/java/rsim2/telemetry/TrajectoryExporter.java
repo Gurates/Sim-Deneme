@@ -1,6 +1,7 @@
 package rsim2.telemetry;
 
 import rsim2.motion.Keyframe;
+import rsim2.motion.MotionCurve;
 import rsim2.motion.MotionSequence;
 import rsim2.scene.Joint;
 
@@ -65,9 +66,11 @@ public class TrajectoryExporter {
         sb.append("\n");
 
         Map<String, Float> sampled = new HashMap<>();
+        MotionCurve curve = sequence.isSegmented() ? null : sequence.curve();
         for (int f = 0; f < totalFrames; f++) {
             float t = f * dt;
-            sequence.sample(t, sampled);
+            if (curve != null) curve.sample(sequence.localTime(t), sampled);
+            else sequence.sample(t, sampled);
 
             sb.append(String.format(Locale.US, "%.4f", t));
             for (String name : jointNames) {

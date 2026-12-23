@@ -112,6 +112,8 @@ public class RobotContextBuilder {
         } else {
             sb.append("Motion Sequence: None currently loaded.\n");
         }
+        boolean segmented = motionPlayer != null && motionPlayer.isSegmentedMotion();
+        sb.append("Motion Mode: ").append(segmented ? "segmented" : "continuous").append('\n');
 
         sb.append("\n=== ACTION PROTOCOL & TOOL EXECUTION ===\n");
         sb.append("Playback: start/basla resumes the loaded motion, pause/duraklat pauses, stop/durdur stops. Never interpret start as the HOME pose. Direct joint/pose and grasp approaches create replayable toolbar motions. If an approach was rejected there is no new motion to play; ask for a new goal or corrected target.\n");
@@ -161,6 +163,9 @@ public class RobotContextBuilder {
         sb.append("```\n\n");
 
         sb.append("Return one executable JSON command for the entire user request. Put successive joint poses in ordered keyframes of one animation. For a request to approach, grasp and lift, use one grasp_and_lift interaction that includes all three stages. Always verify joint angular limits and ensure movements are smooth.\n");
+        sb.append(segmented
+                ? "Motion mode is segmented: the arm stops at each keyframe.\n"
+                : "Motion mode is continuous: intermediate keyframes are waypoints passed through without stopping. Start the first keyframe at the current joint angles, use only the keyframes the path needs, and repeat a pose only when the user asks for a pause. Set loop only when the user asks for repetition.\n");
         sb.append("\n5. OBJECT INTERACTION (send as a standalone command, never combine with pose/actions/animation):\n");
         sb.append("APPROACH WITHOUT GRASP: for 'Simply bring the robotic arm closer to the box, as close as possible', 'move closer', or 'sadece yaklas', emit type=approach. Do not use grasp, attach, or demand a reachable grasp surface for these requests. The local planner may execute a safe partial advance if it cannot reach the surface; it reports measured TCP distance and stops before penetration. It is a sampled direct approach, not a proof of globally closest reach.\n");
         sb.append("```json\n{\"interaction\":{\"type\":\"approach\",\"object\":\"exact_object_id\",\"tool\":\"exact_robot_link_id\"}}\n```\n");
